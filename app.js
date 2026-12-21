@@ -186,10 +186,10 @@
     $('#app').innerHTML = `
       <div class="top"><div class="top-in">
         <span class="brand">Tiến độ làm mẫu</span>
-        <span class="muted small">${esc(S.me.full_name)} · ${ROLE_NAME[S.me.role]}</span>
+        <span class="muted small who">${esc(S.me.full_name)} · ${ROLE_NAME[S.me.role]}</span>
         <span class="right"></span>
         <button class="btn sm bell" id="bell"></button>
-        <button class="btn sm" id="btn-pass">Đổi mật khẩu</button>
+        <button class="btn sm" id="btn-pass"><span class="hide-m">Đổi mật khẩu</span><span class="show-m">Mật khẩu</span></button>
         <button class="btn sm" id="btn-out">Thoát</button>
       </div>
       <div class="tabs">${tabsFor().map(([k, n]) => `<button class="tab ${S.tab === k ? 'active' : ''}" data-tab="${k}">${n}</button>`).join('')}</div></div>
@@ -289,10 +289,10 @@
     const f = S.filter;
     const designers = S.profiles.filter((p) => p.role === 'designer');
     v.innerHTML = `<div class="card no-print"><div class="row">
-      <input type="text" id="f-q" class="grow" style="min-width:180px;width:auto" placeholder="Tìm tên sản phẩm, khách, sale, mã..." value="${esc(f.q)}">
-      ${!isDesigner() ? `<select id="f-des" style="width:auto"><option value="">Tất cả designer</option>${designers.map((d) => `<option value="${d.id}" ${f.designer === d.id ? 'selected' : ''}>${esc(d.full_name)}</option>`).join('')}</select>` : ''}
-      <select id="f-state" style="width:auto">${[['dang_lam', 'Đang làm'], ['xong', 'Đã xong'], ['tam_ngung', 'Tạm ngưng'], ['tat_ca', 'Tất cả']].map(([k, n]) => `<option value="${k}" ${f.state === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
-      <select id="f-cat" style="width:auto"><option value="">Mọi loại mẫu</option>${S.cats.map((c) => `<option value="${c.id}" ${f.cat === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+       <input type="text" id="f-q" class="grow fq" style="min-width:180px;width:auto" placeholder="Tìm tên sản phẩm, khách, sale, mã..." value="${esc(f.q)}">
+      ${!isDesigner() ? `<select id="f-des" class="fsel" style="width:auto"><option value="">Tất cả designer</option>${designers.map((d) => `<option value="${d.id}" ${f.designer === d.id ? 'selected' : ''}>${esc(d.full_name)}</option>`).join('')}</select>` : ''}
+      <select id="f-state" class="fsel" style="width:auto">${[['dang_lam', 'Đang làm'], ['xong', 'Đã xong'], ['tam_ngung', 'Tạm ngưng'], ['tat_ca', 'Tất cả']].map(([k, n]) => `<option value="${k}" ${f.state === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <select id="f-cat" class="fsel" style="width:auto"><option value="">Mọi loại mẫu</option>${S.cats.map((c) => `<option value="${c.id}" ${f.cat === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       ${isAdmin() ? '<button class="btn primary" id="btn-new">+ Thêm mẫu</button>' : ''}
       <button class="btn" id="btn-reload">Tải lại</button>
     </div></div>
@@ -304,13 +304,13 @@
         ${!isDesigner() ? '<th>Designer</th>' : ''}<th>Dự kiến trả</th><th>Hạn</th><th>Công đoạn</th><th class="num">Điểm</th></tr></thead><tbody>
         ${rows.slice(0, 500).map((s) => `<tr class="click" data-id="${s.id}">
           <td data-l="Mã">#${s.id}</td>
-          <td data-l="Tên SP"><b>${esc(s.product_name)}</b>${s.status ? ` <span class="tag">${esc(s.status)}</span>` : ''}${!s.accepted_at && !s.actual_at && s.designer_id && s.source !== 'import' ? ' <span class="tag info">Chưa nhận</span>' : ''}</td>
+          <td data-l="Tên SP" class="full"><b>${esc(s.product_name)}</b>${s.status ? ` <span class="tag">${esc(s.status)}</span>` : ''}${!s.accepted_at && !s.actual_at && s.designer_id && s.source !== 'import' ? ' <span class="tag info">Chưa nhận</span>' : ''}</td>
           <td data-l="Khách / Sale">${esc(s.customer)}${s.sale_name ? `<div class="muted small">${esc(s.sale_name)}</div>` : ''}</td>
           <td data-l="Loại">${esc(catOf(s.category_id)?.name || s.old_category || '')}</td>
           ${!isDesigner() ? `<td data-l="Designer">${esc(userName(s.designer_id))}</td>` : ''}
           <td data-l="Dự kiến trả">${fmtD(s.expected_date)}</td>
           <td data-l="Hạn">${dueTag(s)}</td>
-          <td data-l="Công đoạn">${chips(s)}</td>
+          <td data-l="Công đoạn" class="full">${chips(s)}</td>
           <td data-l="Điểm" class="num">${fmtNum(s.points)}</td></tr>`).join('')}
         </tbody></table></div>${rows.length > 500 ? '<div class="muted small">Đang hiện 500 mẫu đầu, hãy lọc thêm.</div>' : ''}`;
       $('#list').querySelectorAll('[data-id]').forEach((r) => (r.onclick = () => openSample(Number(r.dataset.id))));
@@ -586,9 +586,9 @@
         const list = open.filter((s) => fn(daysLeft(s))).sort((a, b) => daysLeft(a) - daysLeft(b));
         return `<div class="card"><h2>${name} <span class="tag ${cls}">${list.length}</span></h2>
           ${list.length ? `<div class="scroll"><table class="tbl cards"><tbody>${list.map((s) => `<tr class="click" data-id="${s.id}">
-            <td data-l="Mã">#${s.id}</td><td data-l="Tên SP"><b>${esc(s.product_name)}</b></td>
+            <td data-l="Mã">#${s.id}</td><td data-l="Tên SP" class="full"><b>${esc(s.product_name)}</b></td>
             ${!isDesigner() ? `<td data-l="Designer">${esc(userName(s.designer_id))}</td>` : ''}
-            <td data-l="Dự kiến trả">${fmtD(s.expected_date)}</td><td data-l="Hạn">${dueTag(s)}</td><td data-l="Công đoạn">${chips(s)}</td></tr>`).join('')}
+            <td data-l="Dự kiến trả">${fmtD(s.expected_date)}</td><td data-l="Hạn">${dueTag(s)}</td><td data-l="Công đoạn" class="full">${chips(s)}</td></tr>`).join('')}
           </tbody></table></div>` : '<div class="muted small">Không có</div>'}</div>`;
       }).join('');
     v.querySelectorAll('[data-id]').forEach((r) => (r.onclick = () => openSample(Number(r.dataset.id))));
@@ -698,15 +698,23 @@
 
   // ---------- Tài khoản (quản lý) ----------
   function viewAccounts(v) {
-    v.innerHTML = `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Tài khoản</h2><button class="btn primary" id="a-new">+ Tạo tài khoản</button></div>
-      <div class="muted small" style="margin:6px 0">Người dùng đăng nhập bằng tên đăng nhập và mật khẩu, không cần email. Quên mật khẩu thì bấm "Đặt lại mật khẩu".</div>
-      <div class="scroll"><table class="tbl cards"><thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Vai trò</th><th>Trạng thái</th><th></th></tr></thead><tbody>
-      ${S.profiles.map((p) => `<tr><td data-l="Họ tên"><b>${esc(p.full_name)}</b></td><td data-l="Đăng nhập">${esc(p.username)}</td><td data-l="Vai trò">${ROLE_NAME[p.role]}</td>
-        <td data-l="Trạng thái">${p.active ? '<span class="tag ok">Đang dùng</span>' : '<span class="tag bad">Đã khoá</span>'}</td>
-        <td data-l=""><div class="row"><button class="btn sm" data-pw="${p.id}">Đặt lại mật khẩu</button><button class="btn sm" data-ed="${p.id}">Sửa</button>
-        ${p.id !== S.me.id ? `<button class="btn sm ${p.active ? 'danger' : ''}" data-act="${p.id}">${p.active ? 'Khoá' : 'Mở lại'}</button>` : ''}</div></td></tr>`).join('')}
+    v.innerHTML = `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Tài khoản</h2><button class="btn" id="a-new-des">+ Thêm designer</button><button class="btn primary" id="a-new">+ Tạo tài khoản</button></div>
+      <div class="muted small" style="margin:6px 0">Người dùng đăng nhập bằng tên đăng nhập và mật khẩu, không cần email. Quên mật khẩu thì bấm "Đặt lại mật khẩu".
+      Bớt designer: bấm "Ngừng hoạt động". Người đó không đăng nhập được, không hiện khi giao mẫu, nhưng mẫu và điểm cũ vẫn giữ trong báo cáo.</div>
+      <div class="scroll"><table class="tbl cards"><thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Vai trò</th><th>Trạng thái</th><th class="num">Mẫu đang làm</th><th></th></tr></thead><tbody>
+      ${[...S.profiles].sort((a, b) => (b.active - a.active) || (a.role > b.role ? 1 : a.role < b.role ? -1 : 0) || a.full_name.localeCompare(b.full_name)).map((p) => {
+        const isDes = p.role === 'designer';
+        const openN = S.samples.filter((s) => s.designer_id === p.id && !s.actual_at).length;
+        const off = isDes ? ['Ngừng hoạt động', 'Cho hoạt động lại', 'Đã nghỉ'] : ['Khoá', 'Mở lại', 'Đã khoá'];
+        return `<tr><td data-l="Họ tên" class="full"><b>${esc(p.full_name)}</b></td><td data-l="Đăng nhập">${esc(p.username)}</td><td data-l="Vai trò">${ROLE_NAME[p.role]}</td>
+        <td data-l="Trạng thái">${p.active ? '<span class="tag ok">Đang dùng</span>' : `<span class="tag bad">${off[2]}</span>`}</td>
+        <td data-l="Mẫu đang làm" class="num">${isDes ? openN : ''}</td>
+        <td data-l="" class="full"><div class="row"><button class="btn sm" data-pw="${p.id}">Đặt lại mật khẩu</button><button class="btn sm" data-ed="${p.id}">Sửa</button>
+        ${p.id !== S.me.id ? `<button class="btn sm ${p.active ? 'danger' : ''}" data-act="${p.id}">${p.active ? off[0] : off[1]}</button>` : ''}</div></td></tr>`;
+      }).join('')}
       </tbody></table></div></div>`;
     $('#a-new').onclick = () => accountForm(null);
+    $('#a-new-des').onclick = () => accountForm(null, 'designer');
     v.querySelectorAll('[data-ed]').forEach((b) => (b.onclick = () => accountForm(S.profiles.find((p) => p.id === b.dataset.ed))));
     v.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => {
       const p = S.profiles.find((x) => x.id === b.dataset.pw);
@@ -722,16 +730,37 @@
     }));
     v.querySelectorAll('[data-act]').forEach((b) => (b.onclick = async () => {
       const p = S.profiles.find((x) => x.id === b.dataset.act);
+      const openN = S.samples.filter((s) => s.designer_id === p.id && !s.actual_at).length;
+      if (p.role === 'designer' && p.active) return deactivateDesigner(p, openN);
       if (!confirm(`${p.active ? 'Khoá' : 'Mở lại'} tài khoản ${p.full_name}?`)) return;
       try { await callAdminFn({ action: 'update', user_id: p.id, active: !p.active }); toast('Đã cập nhật'); await refresh(); } catch (e) { toast(errMsg(e), true); }
     }));
   }
-  function accountForm(p) {
+  function deactivateDesigner(p, openN) {
+    const others = S.profiles.filter((x) => x.role === 'designer' && x.active && x.id !== p.id);
+    openModal(`<h3>Ngừng hoạt động: ${esc(p.full_name)}</h3>
+      <div>${esc(p.full_name)} sẽ không đăng nhập được và không hiện trong danh sách giao mẫu. Mẫu đã xong và điểm cũ vẫn giữ trong báo cáo.</div>
+      ${openN ? `<div class="tag warn" style="margin:10px 0;display:inline-block">Còn ${openN} mẫu đang làm</div>
+        <label>Chuyển ${openN} mẫu đang làm cho</label><select id="dz-to"><option value="">Để nguyên, tôi chuyển sau</option>
+        ${others.map((x) => `<option value="${x.id}">${esc(x.full_name)}</option>`).join('')}</select>` : ''}
+      <div class="err" id="dz-err"></div>
+      <div class="row" style="margin-top:12px"><button class="btn danger" id="dz-ok">Ngừng hoạt động</button><button class="btn" id="dz-x">Huỷ</button></div>`);
+    $('#dz-x').onclick = closeModal;
+    $('#dz-ok').onclick = async () => {
+      try {
+        const to = $('#dz-to') ? $('#dz-to').value : '';
+        if (to) await run(sb.from('samples').update({ designer_id: to }).eq('designer_id', p.id).is('actual_at', null));
+        await callAdminFn({ action: 'update', user_id: p.id, active: false });
+        closeModal(); toast(to ? `Đã chuyển ${openN} mẫu và ngừng hoạt động ${p.full_name}` : `Đã ngừng hoạt động ${p.full_name}`); await refresh();
+      } catch (e) { $('#dz-err').textContent = errMsg(e); }
+    };
+  }
+  function accountForm(p, presetRole) {
     const isNew = !p;
-    openModal(`<h3>${isNew ? 'Tạo tài khoản' : 'Sửa tài khoản ' + esc(p.username)}</h3>
+    openModal(`<h3>${isNew ? (presetRole === 'designer' ? 'Thêm designer' : 'Tạo tài khoản') : 'Sửa tài khoản ' + esc(p.username)}</h3>
       <label>Họ tên hiển thị</label><input type="text" id="u-name" value="${esc(p?.full_name)}">
       ${isNew ? `<label>Tên đăng nhập (chữ thường không dấu, ví dụ: tam, nguyen, sale.hung)</label><input type="text" id="u-user" autocapitalize="none">` : ''}
-      <label>Vai trò</label><select id="u-role">${Object.entries(ROLE_NAME).map(([k, n]) => `<option value="${k}" ${(p?.role || 'designer') === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <label>Vai trò</label><select id="u-role">${Object.entries(ROLE_NAME).map(([k, n]) => `<option value="${k}" ${(p?.role || presetRole || 'designer') === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
       ${isNew ? '<label>Mật khẩu ban đầu (ít nhất 6 ký tự)</label><input type="text" id="u-pass" autocomplete="off">' : ''}
       <div class="err" id="u-err"></div><div class="row" style="margin-top:10px"><button class="btn primary" id="u-ok">${isNew ? 'Tạo' : 'Lưu'}</button><button class="btn" id="u-x">Huỷ</button></div>`);
     $('#u-x').onclick = closeModal;
@@ -748,9 +777,9 @@
   async function viewSettings(v) {
     v.innerHTML = `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Phân loại mẫu và điểm mặc định</h2><button class="btn primary" id="c-new">+ Thêm loại</button></div>
       <div class="scroll" style="margin-top:8px"><table class="tbl cards"><thead><tr><th>Tên loại</th><th class="num">Điểm mặc định</th><th class="num">Tối thiểu</th><th class="num">Tối đa</th><th>Mô tả</th><th>Đang dùng</th><th></th></tr></thead><tbody>
-      ${S.cats.map((c) => `<tr><td data-l="Tên"><b>${esc(c.name)}</b></td><td data-l="Mặc định" class="num">${num(c.default_points)}</td><td data-l="Tối thiểu" class="num">${num(c.min_points)}</td>
-        <td data-l="Tối đa" class="num">${num(c.max_points)}</td><td data-l="Mô tả" class="small">${esc(c.description)}</td><td data-l="Đang dùng">${c.active ? 'Có' : 'Không'}</td>
-        <td data-l=""><button class="btn sm" data-cat="${c.id}">Sửa</button></td></tr>`).join('')}</tbody></table></div></div>
+      ${S.cats.map((c) => `<tr><td data-l="Tên" class="full"><b>${esc(c.name)}</b></td><td data-l="Mặc định" class="num">${num(c.default_points)}</td><td data-l="Tối thiểu" class="num">${num(c.min_points)}</td>
+        <td data-l="Tối đa" class="num">${num(c.max_points)}</td><td data-l="Mô tả" class="small full">${esc(c.description)}</td><td data-l="Đang dùng">${c.active ? 'Có' : 'Không'}</td>
+        <td data-l="" class="full"><button class="btn sm" data-cat="${c.id}">Sửa</button></td></tr>`).join('')}</tbody></table></div></div>
       <div class="card"><h2>Danh sách sale</h2>
         <div class="muted small" style="margin-bottom:8px">Danh sách này hiện trong ô Sale khi thêm hoặc sửa mẫu. Bỏ một sale khỏi danh sách thì các mẫu cũ vẫn giữ tên sale đó.</div>
         <div class="row" id="sale-chips">${S.sales.map((x) => `<span class="tag" style="font-size:14px;padding:4px 10px">${esc(x.name)} <button class="link" style="color:var(--bad);margin-left:4px" data-delsale="${x.id}" title="Bỏ khỏi danh sách">✕</button></span>`).join('') || '<span class="muted small">Chưa có sale nào</span>'}</div>
