@@ -73,7 +73,7 @@
 
   // ---------- tải dữ liệu ----------
   async function loadAll() {
-    const [profiles, cats, settings, samples, stages, requests, notifs] = await Promise.all([
+    const [profiles, cats, settings, samples, stages, requests, notifs, sales] = await Promise.all([
       run(sb.from('profiles').select('*').order('full_name')),
       run(sb.from('categories').select('*').order('sort')),
       run(sb.from('settings').select('*')),
@@ -81,7 +81,9 @@
       run(sb.from('sample_stages').select('*').limit(30000)),
       run(sb.from('requests').select('*').order('requested_at', { ascending: false }).limit(2000)),
       run(sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(100)),
+      run(sb.from('sales').select('*').order('sort')),
     ]);
+    S.sales = sales;
     S.profiles = profiles; S.cats = cats; S.samples = samples; S.requests = requests; S.notifs = notifs;
     S.settings = Object.fromEntries(settings.map((x) => [x.key, x.value]));
     S.stages = {};
@@ -171,10 +173,10 @@
   function tabsFor() {
     const pend = S.requests.filter((r) => r.status === 'pending').length;
     if (isAdmin()) return [['tong_quan', 'Tổng quan'], ['mau', 'Danh sách mẫu'], ['canh_bao', 'Cảnh báo hạn'],
-      ['yeu_cau', 'Duyệt yêu cầu' + (pend ? ` <span class="count">${pend}</span>` : '')], ['bao_cao', 'Báo cáo tháng'],
+      ['yeu_cau', 'Duyệt yêu cầu' + (pend ? ` <span class="count">${pend}</span>` : '')], ['xep_hang', 'Xếp hạng'], ['bao_cao', 'Báo cáo tháng'],
       ['tai_khoan', 'Tài khoản'], ['cai_dat', 'Cài đặt']];
-    if (isDesigner()) return [['mau', 'Mẫu của tôi'], ['canh_bao', 'Cảnh báo hạn'], ['yeu_cau', 'Yêu cầu của tôi'], ['bao_cao', 'Điểm của tôi']];
-    return [['mau', 'Danh sách mẫu'], ['canh_bao', 'Cảnh báo hạn'], ['bao_cao', 'Báo cáo tháng']];
+    if (isDesigner()) return [['mau', 'Mẫu của tôi'], ['canh_bao', 'Cảnh báo hạn'], ['yeu_cau', 'Yêu cầu của tôi'], ['xep_hang', 'Xếp hạng'], ['bao_cao', 'Điểm của tôi']];
+    return [['mau', 'Danh sách mẫu'], ['canh_bao', 'Cảnh báo hạn'], ['xep_hang', 'Xếp hạng'], ['bao_cao', 'Báo cáo tháng']];
   }
   function renderTop() {
     const unread = S.notifs.filter((n) => !n.read).length;
@@ -198,12 +200,13 @@
     $('#bell').onclick = showNotifs;
     document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { S.tab = b.dataset.tab; render(); }));
     const v = $('#view');
-    ({ tong_quan: viewOverview, mau: viewSamples, canh_bao: viewAlerts, yeu_cau: viewRequests, bao_cao: viewReport,
+    ({ tong_quan: viewOverview, mau: viewSamples, canh_bao: viewAlerts, yeu_cau: viewRequests, xep_hang: viewRanking, bao_cao: viewReport,
       tai_khoan: viewAccounts, cai_dat: viewSettings }[S.tab] || viewSamples)(v);
   }
 
   function changeMyPassword() {
     openModal(`<h3>Đổi mật khẩu của bạn</h3>
+      <label>Mật khẩu hiện tại</label><input type="password" id="p0" autocomplete="current-password">
       <label>Mật khẩu mới (ít nhất 6 ký tự)</label><input type="password" id="p1" autocomplete="new-password">
       <label>Nhập lại</label><input type="password" id="p2" autocomplete="new-password">
       <div class="err" id="p-err"></div>
@@ -212,6 +215,10 @@
     $('#p-ok').onclick = async () => {
       if ($('#p1').value.length < 6) return ($('#p-err').textContent = 'Mật khẩu cần ít nhất 6 ký tự');
       if ($('#p1').value !== $('#p2').value) return ($('#p-err').textContent = 'Hai mật khẩu không giống nhau');
+      if ($('#p1').value === $('#p0').value) return ($('#p-err').textContent = 'Mật khẩu mới phải khác mật khẩu hiện tại');
+      $('#p-err').textContent = 'Đang kiểm tra...';
+      const chk = await sb.auth.signInWithPassword({ email: `${S.me.username}@${C.USER_DOMAIN}`, password: $('#p0').value });
+      if (chk.error) return ($('#p-err').textContent = 'Mật khẩu hiện tại không đúng');
       const { error } = await sb.auth.updateUser({ password: $('#p1').value });
       if (error) return ($('#p-err').textContent = errMsg(error));
       closeModal(); toast('Đã đổi mật khẩu');
@@ -237,6 +244,7 @@
     const noDue = open.filter((s) => !s.expected_date);
     const pend = S.requests.filter((r) => r.status === 'pending');
     const designers = S.profiles.filter((p) => p.role === 'designer' && p.active);
+    const month = S.ovMonth || todayVN().slice(0, 7);
     v.innerHTML = `<div class="stats">
       <div class="stat" data-go="mau"><span class="muted small">Đang làm</span><b>${open.length}</b></div>
       <div class="stat bad" data-go="canh_bao"><span class="muted small">Quá hạn</span><b>${over.length}</b></div>
@@ -244,11 +252,12 @@
       <div class="stat" data-go="mau"><span class="muted small">Chưa có ngày trả</span><b>${noDue.length}</b></div>
       <div class="stat warn" data-go="yeu_cau"><span class="muted small">Yêu cầu chờ duyệt</span><b>${pend.length}</b></div>
     </div>
-    <div class="card"><h2>Theo designer</h2><div class="scroll"><table class="tbl"><thead><tr>
-      <th>Designer</th><th class="num">Đang làm</th><th class="num">Quá hạn</th><th class="num">Còn 0-3 ngày</th><th class="num">Chưa nhận</th><th class="num">Xong tháng này</th></tr></thead><tbody>
+    <div class="card"><div class="row"><h2 class="grow" style="margin:0">Theo designer</h2>
+      <label style="margin:0">Tháng hoàn thành</label><input type="month" id="ov-month" value="${month}" style="width:auto"></div>
+      <div class="scroll" style="margin-top:8px"><table class="tbl"><thead><tr>
+      <th>Designer</th><th class="num">Đang làm</th><th class="num">Quá hạn</th><th class="num">Còn 0-3 ngày</th><th class="num">Chưa nhận</th><th class="num">Xong tháng ${month.slice(5)}/${month.slice(0, 4)}</th></tr></thead><tbody>
       ${designers.map((d) => {
         const mine = open.filter((s) => s.designer_id === d.id);
-        const month = todayVN().slice(0, 7);
         const doneM = S.samples.filter((s) => s.designer_id === d.id && s.actual_at && vnDate(s.actual_at).startsWith(month)).length;
         return `<tr class="click" data-des="${d.id}"><td>${esc(d.full_name)}</td><td class="num">${mine.length}</td>
           <td class="num">${mine.filter((s) => daysLeft(s) !== null && daysLeft(s) < 0).length}</td>
@@ -256,6 +265,7 @@
           <td class="num">${mine.filter((s) => !s.accepted_at && s.source !== 'import').length}</td><td class="num">${doneM}</td></tr>`;
       }).join('')}
     </tbody></table></div></div>`;
+    $('#ov-month').onchange = (e) => { S.ovMonth = e.target.value || todayVN().slice(0, 7); viewOverview(v); };
     v.querySelectorAll('[data-go]').forEach((x) => (x.onclick = () => { S.tab = x.dataset.go; render(); }));
     v.querySelectorAll('[data-des]').forEach((x) => (x.onclick = () => { S.filter.designer = x.dataset.des; S.filter.state = 'dang_lam'; S.tab = 'mau'; render(); }));
   }
@@ -502,10 +512,9 @@
       <label>Tên sản phẩm *</label><input type="text" id="e-name" value="${esc(s.product_name)}">
       <div class="grid3">
         <div><label>Khách hàng</label><input type="text" id="e-cus" value="${esc(s.customer)}"></div>
-        <div><label>Sale</label><input type="text" id="e-sale" value="${esc(s.sale_name)}" list="sale-list"></div>
+        <div><label>Sale</label><select id="e-sale"><option value="">-- chọn --</option>${[...new Set(S.sales.map((x) => x.name).concat(s.sale_name ? [s.sale_name] : []))].map((n) => `<option value="${esc(n)}" ${n === s.sale_name ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
         <div><label>Tình trạng</label><input type="text" id="e-status" value="${esc(s.status)}" list="status-list"></div>
       </div>
-      <datalist id="sale-list">${[...new Set(S.samples.map((x) => x.sale_name).filter(Boolean))].map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
       <datalist id="status-list">${statuses.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
       <div class="grid3">
         <div><label>Loại mẫu</label><select id="e-cat"><option value="">-- chọn --</option>${S.cats.filter((c) => c.active || c.id === s.category_id).map((c) => `<option value="${c.id}" ${c.id === s.category_id ? 'selected' : ''}>${esc(c.name)} (${num(c.default_points)}${c.max_points ? '-' + num(c.max_points) : ''} điểm)</option>`).join('')}</select></div>
@@ -593,6 +602,34 @@
     v.innerHTML = `<div class="card"><h2>Đang chờ duyệt (${pend.length})</h2>${pend.length ? pend.map(reqLine).join('') : '<div class="muted small">Không có yêu cầu nào</div>'}</div>
       <div class="card"><h2>Đã xử lý gần đây</h2>${done.length ? done.map(reqLine).join('') : '<div class="muted small">Chưa có</div>'}</div>`;
     bindReqButtons(null);
+  }
+
+  // ---------- Bảng xếp hạng (mọi người đều xem được) ----------
+  async function viewRanking(v) {
+    const month = S.rankMonth || todayVN().slice(0, 7);
+    const [y, m] = month.split('-');
+    v.innerHTML = `<div class="card no-print"><div class="row"><label style="margin:0">Tháng</label>
+      <input type="month" id="k-month" value="${month}" style="width:auto">
+      <span class="muted small">Xếp theo điểm thực nhận (đã trừ điểm trễ) của các mẫu hoàn thành trong tháng.</span></div></div>
+      <div class="card"><h2>Bảng xếp hạng tháng ${m}/${y}</h2><div id="k-list" class="muted">Đang tải...</div></div>`;
+    $('#k-month').onchange = (e) => { S.rankMonth = e.target.value; viewRanking(v); };
+    let rows;
+    try { rows = await run(sb.rpc('leaderboard', { p_month: month })); }
+    catch (e) { $('#k-list').textContent = errMsg(e); return; }
+    const medal = { 1: ['Top 1', '#fde68a', '#92400e'], 2: ['Top 2', '#e5e7eb', '#374151'], 3: ['Top 3', '#fed7aa', '#9a3412'] };
+    $('#k-list').className = '';
+    $('#k-list').innerHTML = rows.length ? `<div class="scroll"><table class="tbl cards"><thead><tr><th>Hạng</th><th>Designer</th>
+      <th class="num">Số mẫu xong</th><th class="num">Tổng điểm</th><th class="num">Mẫu trễ</th><th class="num">Điểm trừ</th><th class="num">Điểm thực nhận</th></tr></thead><tbody>
+      ${rows.map((r) => {
+        const md = Number(r.diem_thuc) > 0 ? medal[r.hang] : null;
+        const me = r.designer_id === S.me.id;
+        return `<tr style="${md ? `background:${md[1]}33` : ''}${me ? ';outline:2px solid var(--primary)' : ''}">
+          <td data-l="Hạng">${md ? `<span class="tag" style="background:${md[1]};color:${md[2]};font-weight:700">${md[0]}</span>` : (Number(r.diem_thuc) > 0 ? r.hang : '<span class="muted">—</span>')}</td>
+          <td data-l="Designer"><b>${esc(r.full_name)}</b>${me ? ' <span class="tag info">Bạn</span>' : ''}</td>
+          <td data-l="Số mẫu xong" class="num">${r.so_mau}</td><td data-l="Tổng điểm" class="num">${fmtNum(r.tong_diem)}</td>
+          <td data-l="Mẫu trễ" class="num">${r.so_tre}</td><td data-l="Điểm trừ" class="num">${fmtNum(r.diem_tru)}</td>
+          <td data-l="Điểm thực nhận" class="num"><b>${fmtNum(r.diem_thuc)}</b></td></tr>`;
+      }).join('')}</tbody></table></div>` : '<div class="muted">Chưa có designer nào</div>';
   }
 
   // ---------- Báo cáo tháng ----------
@@ -714,6 +751,10 @@
       ${S.cats.map((c) => `<tr><td data-l="Tên"><b>${esc(c.name)}</b></td><td data-l="Mặc định" class="num">${num(c.default_points)}</td><td data-l="Tối thiểu" class="num">${num(c.min_points)}</td>
         <td data-l="Tối đa" class="num">${num(c.max_points)}</td><td data-l="Mô tả" class="small">${esc(c.description)}</td><td data-l="Đang dùng">${c.active ? 'Có' : 'Không'}</td>
         <td data-l=""><button class="btn sm" data-cat="${c.id}">Sửa</button></td></tr>`).join('')}</tbody></table></div></div>
+      <div class="card"><h2>Danh sách sale</h2>
+        <div class="muted small" style="margin-bottom:8px">Danh sách này hiện trong ô Sale khi thêm hoặc sửa mẫu. Bỏ một sale khỏi danh sách thì các mẫu cũ vẫn giữ tên sale đó.</div>
+        <div class="row" id="sale-chips">${S.sales.map((x) => `<span class="tag" style="font-size:14px;padding:4px 10px">${esc(x.name)} <button class="link" style="color:var(--bad);margin-left:4px" data-delsale="${x.id}" title="Bỏ khỏi danh sách">✕</button></span>`).join('') || '<span class="muted small">Chưa có sale nào</span>'}</div>
+        <div class="row" style="margin-top:10px"><input type="text" id="sale-new" placeholder="Tên sale mới" style="width:auto;flex:1;max-width:280px"><button class="btn primary" id="sale-add">Thêm sale</button></div></div>
       <div class="card"><h2>Trừ điểm khi trễ</h2>
         <div class="row"><label style="margin:0">Mức trừ mặc định cho mỗi mẫu trễ</label><input type="number" step="0.05" min="0" id="s-ded" style="width:110px" value="${num(defaultDed())}">
         <button class="btn" id="s-ded-ok">Lưu</button></div>
@@ -725,6 +766,20 @@
         <div class="muted small" style="margin-top:6px">Mã nguồn Apps Script và hướng dẫn cài nằm trong thư mục google-sheet của bộ mã app.</div></div>`;
     v.querySelectorAll('[data-cat]').forEach((b) => (b.onclick = () => catForm(S.cats.find((c) => c.id === Number(b.dataset.cat)))));
     $('#c-new').onclick = () => catForm(null);
+    $('#sale-add').onclick = async () => {
+      const name = $('#sale-new').value.trim().replace(/\s+/g, ' ');
+      if (!name) return toast('Nhập tên sale', true);
+      if (S.sales.some((x) => x.name.toLowerCase() === name.toLowerCase())) return toast('Sale này đã có trong danh sách', true);
+      try { await run(sb.from('sales').insert({ name, sort: Math.max(0, ...S.sales.map((x) => x.sort)) + 1 })); toast('Đã thêm ' + name); await refresh(); }
+      catch (e) { toast(errMsg(e), true); }
+    };
+    $('#sale-new').onkeydown = (e) => { if (e.key === 'Enter') $('#sale-add').click(); };
+    v.querySelectorAll('[data-delsale]').forEach((b) => (b.onclick = async () => {
+      const x = S.sales.find((y) => y.id === Number(b.dataset.delsale));
+      if (!confirm(`Bỏ sale "${x.name}" khỏi danh sách? Các mẫu cũ vẫn giữ tên này.`)) return;
+      try { await run(sb.from('sales').delete().eq('id', x.id)); toast('Đã bỏ ' + x.name); await refresh(); }
+      catch (e) { toast(errMsg(e), true); }
+    }));
     $('#s-ded-ok').onclick = async () => {
       try { await run(sb.from('settings').update({ value: Number($('#s-ded').value || 0) }).eq('key', 'late_deduction_default')); toast('Đã lưu'); await refresh(); }
       catch (e) { toast(errMsg(e), true); }
