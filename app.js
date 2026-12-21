@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const C = window.APP_CONFIG;
+  const APP_VERSION = '22/12a';
   const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
   const STAGES = [['rap', 'Rập'], ['cat', 'Cắt'], ['theu', 'Thêu'], ['in', 'In'], ['may', 'May'], ['hoan_thanh', 'Hoàn thành']];
   const STAGE_NAME = Object.fromEntries(STAGES);
@@ -116,6 +117,7 @@
         <button class="btn primary" style="width:100%;margin-top:6px">Đăng nhập</button>
       </form>
       <div id="bootstrap"></div>
+      <div class="muted small" style="text-align:center;margin-top:14px">Phiên bản ${APP_VERSION}</div>
     </div>`;
     $('#f-login').onsubmit = async (e) => {
       e.preventDefault();
@@ -193,7 +195,8 @@
         <button class="btn sm" id="btn-out">Thoát</button>
       </div>
       <div class="tabs">${tabsFor().map(([k, n]) => `<button class="tab ${S.tab === k ? 'active' : ''}" data-tab="${k}">${n}</button>`).join('')}</div></div>
-      <div class="main" id="view"></div>`;
+      <div class="main" id="view"></div>
+      <div class="muted small no-print" style="text-align:center;padding:6px 0 14px">Phiên bản ${APP_VERSION}</div>`;
     renderTop();
     $('#btn-out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
     $('#btn-pass').onclick = changeMyPassword;

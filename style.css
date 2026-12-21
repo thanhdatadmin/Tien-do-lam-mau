@@ -106,13 +106,13 @@ pre.code { background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 8p
 
 /* ===== điện thoại: gọn hơn ===== */
 @media (max-width: 760px) {
-  body { font-size: 14px; }
-  .top-in { padding: 6px 10px; gap: 6px; }
+  body { font-size: 13.5px; }
+  .top-in { padding: 5px 8px; gap: 5px; }
   .brand { font-size: 15px; }
   .who, .hide-m { display: none; }
   .show-m { display: inline; }
   .tabs { padding: 0 4px; }
-  .tab { padding: 7px 9px; font-size: 14px; }
+  .tab { padding: 6px 8px; font-size: 13px; }
   .main { padding: 8px; }
   .card { padding: 10px; border-radius: 10px; margin-bottom: 10px; }
   .card h2 { font-size: 15px; margin-bottom: 6px; }
