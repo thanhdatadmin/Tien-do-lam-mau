@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = window.APP_CONFIG;
-  const APP_VERSION = '22/12h';
+  const APP_VERSION = '22/12i';
   const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
   const STAGES = [['rap', 'Rập'], ['cat', 'Cắt'], ['theu', 'Thêu'], ['in', 'In'], ['may', 'May'], ['hoan_thanh', 'Đăng định mức']];
   const STAGE_NAME = Object.fromEntries(STAGES);
@@ -692,7 +692,7 @@
   // ---------- Thêm / sửa mẫu (quản lý) ----------
   function editSample(s) {
     const isNew = !s;
-    s = s || { status: 'Mới', has_theu: false, has_in: false, points: '', paused: false };
+    s = s || { status: 'Mới', has_theu: true, has_in: true, points: '', paused: false };
     const designers = S.profiles.filter((p) => p.role === 'designer' && (p.active || p.id === s.designer_id));
     const statuses = S.settings.status_options || ['Mới'];
     const dateIn = (id, v) => `<input type="date" id="${id}" value="${esc(v || '')}">`;
