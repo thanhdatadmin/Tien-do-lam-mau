@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = window.APP_CONFIG;
-  const APP_VERSION = '22/12e';
+  const APP_VERSION = '22/12g';
   const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
   const STAGES = [['rap', 'Rập'], ['cat', 'Cắt'], ['theu', 'Thêu'], ['in', 'In'], ['may', 'May'], ['hoan_thanh', 'Đăng định mức']];
   const STAGE_NAME = Object.fromEntries(STAGES);
@@ -90,6 +90,8 @@
 
   // Dòng gọn cho điện thoại
   const SHORT = { rap: 'Rập', cat: 'Cắt', theu: 'Thêu', in: 'In', may: 'May', hoan_thanh: 'Định mức' };
+  const noPhieu = (s) => !s.actual_at && !s.paused && !S.hasPhieu?.has(s.id);
+  const phieuTag = (s) => (noPhieu(s) ? ' <span class="tag warn">Chưa có phiếu</span>' : '');
   function mRow(s) {
     const st = S.stages[s.id] || {};
     const cat = catOf(s.category_id)?.name || s.old_category || '';
@@ -97,7 +99,7 @@
     const saleDes = [s.sale_name, des].filter(Boolean).join(' → ');
     const info = [s.customer, saleDes, cat, fmtNum(s.points) + 'đ'].filter(Boolean).map(esc).join(' · ');
     return `<div class="mrow" data-id="${s.id}">
-      <div class="l1"><b>${esc(s.product_name)}</b> <span class="muted small">#${s.id}</span>${s.status ? ` <span class="tag">${esc(s.status)}</span>` : ''}</div>
+      <div class="l1"><b>${esc(s.product_name)}</b> <span class="muted small">#${s.id}</span>${s.status ? ` <span class="tag">${esc(s.status)}</span>` : ''}${phieuTag(s)}</div>
       <div class="l2">${info}</div>
       <div class="l3">${dueTag(s)}${s.expected_date && !s.actual_at ? ` <span class="muted small">${fmtD(s.expected_date)}</span>` : ''}
         <span class="dots">${stagesFor(s).map(([k]) => `<span class="dot ${st[k]?.done_at ? 'done' : ''}">${SHORT[k]}</span>`).join('')}</span></div></div>`;
@@ -105,7 +107,7 @@
 
   // ---------- tải dữ liệu ----------
   async function loadAll() {
-    const [profiles, cats, settings, samples, stages, requests, notifs, sales] = await Promise.all([
+    const [profiles, cats, settings, samples, stages, requests, notifs, sales, phieu] = await Promise.all([
       run(sb.from('profiles').select('*').order('full_name')),
       run(sb.from('categories').select('*').order('sort')),
       run(sb.from('settings').select('*')),
@@ -114,7 +116,9 @@
       fetchAll(() => sb.from('requests').select('*').order('requested_at', { ascending: false })),
       run(sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(100)),
       run(sb.from('sales').select('*').order('sort')),
+      fetchAll(() => sb.from('sample_files').select('sample_id').eq('stage', 'phieu').order('id')),
     ]);
+    S.hasPhieu = new Set(phieu.map((x) => x.sample_id));
     S.sales = sales;
     S.profiles = profiles; S.cats = cats; S.samples = samples; S.requests = requests; S.notifs = notifs;
     S.settings = Object.fromEntries(settings.map((x) => [x.key, x.value]));
@@ -324,7 +328,8 @@
   function filtered() {
     const f = S.filter, q = f.q.trim().toLowerCase();
     return S.samples.filter((s) => {
-      if (f.state && f.state !== 'tat_ca' && stateOf(s) !== f.state) return false;
+      if (f.state === 'chua_phieu') { if (!noPhieu(s)) return false; }
+      else if (f.state && f.state !== 'tat_ca' && stateOf(s) !== f.state) return false;
       if (f.designer && s.designer_id !== f.designer) return false;
       if (f.cat && String(s.category_id) !== f.cat) return false;
       if (q && ![s.id, s.product_name, s.customer, s.sale_name, s.status, s.old_category].join(' ').toLowerCase().includes(q)) return false;
@@ -341,7 +346,7 @@
     v.innerHTML = `<div class="card no-print"><div class="row">
        <input type="text" id="f-q" class="grow fq" style="min-width:180px;width:auto" placeholder="Tìm tên sản phẩm, khách, sale, mã..." value="${esc(f.q)}">
       ${!isDesigner() ? `<select id="f-des" class="fsel" style="width:auto"><option value="">Tất cả designer</option>${designers.map((d) => `<option value="${d.id}" ${f.designer === d.id ? 'selected' : ''}>${esc(d.full_name)}</option>`).join('')}</select>` : ''}
-      <select id="f-state" class="fsel" style="width:auto">${[['dang_lam', 'Đang làm'], ['xong', 'Đã xong'], ['tam_ngung', 'Tạm ngưng'], ['tat_ca', 'Tất cả']].map(([k, n]) => `<option value="${k}" ${f.state === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <select id="f-state" class="fsel" style="width:auto">${[['dang_lam', 'Đang làm'], ['xong', 'Đã xong'], ['tam_ngung', 'Tạm ngưng'], ['chua_phieu', 'Chưa có phiếu'], ['tat_ca', 'Tất cả']].map(([k, n]) => `<option value="${k}" ${f.state === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <select id="f-cat" class="fsel" style="width:auto"><option value="">Mọi loại mẫu</option>${S.cats.map((c) => `<option value="${c.id}" ${f.cat === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       ${isAdmin() ? '<button class="btn primary" id="btn-new">+ Thêm mẫu</button>' : ''}
       <button class="btn" id="btn-reload">Tải lại</button>
@@ -355,7 +360,7 @@
         ${!isDesigner() ? '<th>Designer</th>' : ''}<th>Dự kiến trả</th><th>Hạn</th><th>Công đoạn</th><th class="num">Điểm</th></tr></thead><tbody>
         ${rows.slice(0, 500).map((s) => `<tr class="click" data-id="${s.id}">
           <td data-l="Mã">#${s.id}</td>
-          <td data-l="Tên SP" class="full"><b>${esc(s.product_name)}</b>${s.status ? ` <span class="tag">${esc(s.status)}</span>` : ''}${!s.accepted_at && !s.actual_at && s.designer_id && s.source !== 'import' ? ' <span class="tag info">Chưa nhận</span>' : ''}</td>
+          <td data-l="Tên SP" class="full"><b>${esc(s.product_name)}</b>${s.status ? ` <span class="tag">${esc(s.status)}</span>` : ''}${!s.accepted_at && !s.actual_at && s.designer_id && s.source !== 'import' ? ' <span class="tag info">Chưa nhận</span>' : ''}${phieuTag(s)}</td>
           <td data-l="Khách / Sale">${esc(s.customer)}${s.sale_name ? `<div class="muted small">${esc(s.sale_name)}</div>` : ''}</td>
           <td data-l="Loại">${esc(catOf(s.category_id)?.name || s.old_category || '')}</td>
           ${!isDesigner() ? `<td data-l="Designer">${esc(userName(s.designer_id))}</td>` : ''}
@@ -397,6 +402,59 @@
     }
     return '';
   }
+  const PH_MIME = { ...DM_MIME, xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel',
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', doc: 'application/msword' };
+  const phMime = (f) => (Object.values(PH_MIME).includes(f.type) ? f.type : PH_MIME[(f.name.split('.').pop() || '').toLowerCase()] || '');
+  async function sendToDrive(kind, s, files, mimeOf) {
+    const t = await callFn('dinh-muc', { action: 'ticket', kind, sample_id: s.id });
+    const data = await Promise.all(files.map(readB64));
+    const r = await fetch(t.url, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ticket: t.ticket, files: files.map((f, i) => ({ name: f.name, mime: mimeOf(f), data: data[i] })) }),
+    });
+    let d = null;
+    try { d = await r.json(); } catch (_) {}
+    if (!d) throw new Error('Google Drive không trả lời đúng. Báo quản lý kiểm tra phần cài đặt lưu file lên Drive.');
+    if (d.error) throw new Error(d.error);
+    return d;
+  }
+  const driveErr = (e) => (errMsg(e) === 'Failed to fetch' ? 'Không gửi được file. Kiểm tra mạng hoặc báo quản lý kiểm tra phần cài đặt lưu file lên Drive.' : errMsg(e));
+  function uploadPhieu(s) {
+    openModal(`<h3>Phiếu yêu cầu · #${s.id} ${esc(s.product_name)}</h3>
+      <div class="small">Chọn 1 đến 3 file: hình, PDF, Excel hoặc Word, mỗi file tối đa 10 MB. File được lưu vào thư mục phiếu yêu cầu trên Google Drive, designer của mẫu sẽ nhận thông báo.</div>
+      <input type="file" id="ph-files" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf,.xlsx,.xls,.docx,.doc" multiple style="margin-top:12px">
+      <div id="ph-list" style="margin-top:6px"></div>
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="ph-ok">Tải phiếu lên</button><button class="btn" id="ph-x">Huỷ</button></div>`);
+    const check = (files) => {
+      if (!files.length) return 'Chọn ít nhất 1 file phiếu';
+      if (files.length > 3) return 'Tối đa 3 file mỗi lần';
+      for (const f of files) {
+        if (!phMime(f)) return `File "${f.name}" không phải hình, PDF, Excel hoặc Word`;
+        if (f.size > 10 * 1048576) return `File "${f.name}" lớn hơn 10 MB`;
+        if (!f.size) return `File "${f.name}" trống`;
+      }
+      return '';
+    };
+    $('#ph-x').onclick = () => openSample(s.id);
+    $('#ph-files').onchange = () => {
+      const files = [...$('#ph-files').files]; const bad = check(files);
+      $('#ph-list').innerHTML = files.map((f) => `<div class="small">${esc(f.name)} <span class="muted">· ${fmtSize(f.size)}</span></div>`).join('') +
+        (bad && files.length ? `<div class="small" style="color:var(--bad,#c0392b)">${esc(bad)}</div>` : '');
+    };
+    $('#ph-ok').onclick = () => once(async () => {
+      const files = [...$('#ph-files').files]; const bad = check(files);
+      if (bad) return toast(bad, true);
+      const btn = $('#ph-ok'); btn.disabled = true; btn.textContent = 'Đang tải lên...';
+      try {
+        await sendToDrive('phieu', s, files, phMime);
+        toast('Đã tải phiếu yêu cầu');
+        await loadAll(); render(); openSample(s.id);
+      } catch (e) {
+        toast(driveErr(e), true);
+        if ($('#ph-ok')) { btn.disabled = false; btn.textContent = 'Tải phiếu lên'; }
+      }
+    });
+  }
   function uploadDinhMuc(s) {
     const st = S.stages[s.id] || {};
     const missing = stagesFor(s).filter(([x]) => x !== 'hoan_thanh' && !st[x]?.done_at).map(([, n]) => n);
@@ -422,20 +480,11 @@
         (missing.length ? `\n\nLưu ý: chưa cập nhật ${missing.join(', ')}.` : ''))) return;
       const btn = $('#dm-ok'); btn.disabled = true; btn.textContent = 'Đang tải lên...';
       try {
-        const t = await callFn('dinh-muc', { action: 'ticket', sample_id: s.id });
-        const data = await Promise.all(files.map(readB64));
-        const r = await fetch(t.url, {
-          method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({ ticket: t.ticket, files: files.map((f, i) => ({ name: f.name, mime: dmMime(f), data: data[i] })) }),
-        });
-        let d = null;
-        try { d = await r.json(); } catch (_) {}
-        if (!d) throw new Error('Google Drive không trả lời đúng. Báo quản lý kiểm tra phần cài đặt lưu định mức.');
-        if (d.error) throw new Error(d.error);
+        await sendToDrive('dinh_muc', s, files, dmMime);
         toast('Đã đăng định mức, mẫu đã hoàn thành');
         await loadAll(); render(); openSample(s.id);
       } catch (e) {
-        toast(errMsg(e) === 'Failed to fetch' ? 'Không gửi được file. Kiểm tra mạng hoặc báo quản lý kiểm tra phần cài đặt lưu định mức.' : errMsg(e), true);
+        toast(driveErr(e), true);
         if ($('#dm-ok')) { btn.disabled = false; btn.textContent = 'Đăng định mức'; }
       }
     });
@@ -453,8 +502,11 @@
     const cat = catOf(s.category_id);
     let files = [];
     try { files = await run(sb.from('sample_files').select('*').eq('sample_id', id).order('uploaded_at')); } catch (_) {}
-    const fileLinks = files.filter((f) => /^https:\/\/drive\.google\.com\//.test(f.url)).map((f) =>
-      `<div class="small"><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">· lần ${f.attempt} · ${fmtTs(f.uploaded_at)}</span></div>`).join('');
+    const linksOf = (stage) => files.filter((f) => f.stage === stage && /^https:\/\/drive\.google\.com\//.test(f.url)).map((f) =>
+      `<div class="small"><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">· lần ${f.attempt} · ${esc(userName(f.uploaded_by) || '')} · ${fmtTs(f.uploaded_at)}</span></div>`).join('');
+    const fileLinks = linksOf('hoan_thanh');
+    const phieuLinks = linksOf('phieu');
+    const canPhieu = (S.me.role === 'sale' || isAdmin());
 
     const stageRows = stagesFor(s).map(([k, n]) => {
       const x = st[k];
@@ -494,6 +546,9 @@
       ${mine ? `<div class="row" style="margin-top:12px">
         <button class="btn sm" id="d-points" ${pointsUsed >= 2 ? 'disabled' : ''}>Đề xuất đổi điểm (còn ${Math.max(0, 2 - pointsUsed)} lần)</button>
         <button class="btn sm" id="d-date">Đề xuất đổi ngày</button></div>` : ''}
+      <h4 style="margin:16px 0 4px">Phiếu yêu cầu</h4>
+      ${phieuLinks ? `<div class="dm-files">${phieuLinks}</div>` : '<div class="muted small">Chưa có phiếu yêu cầu.</div>'}
+      ${canPhieu ? `<button class="btn sm" id="d-phieu" style="margin-top:6px">${phieuLinks ? 'Tải thêm phiếu' : 'Tải phiếu yêu cầu'}</button>` : ''}
       <h4 style="margin:16px 0 4px">Công đoạn</h4>
       <div class="muted small">Bấm "Cập nhật xong" thì hệ thống ghi giờ và khoá công đoạn đó. Cập nhật sai thì bấm "Xin mở khoá" để quản lý mở lại 1 lần. Công đoạn cuối: đăng hình hoặc PDF định mức là mẫu hoàn thành.</div>
       ${stageRows}
@@ -511,6 +566,7 @@
       await once(async () => { try { await run(sb.rpc('accept_sample', { p_sample: id })); toast('Đã nhận mẫu'); await loadAll(); render(); openSample(id); } catch (e) { toast(errMsg(e), true); } });
     };
     document.querySelectorAll('[data-dm]').forEach((b) => (b.onclick = () => uploadDinhMuc(s)));
+    if ($('#d-phieu')) $('#d-phieu').onclick = () => uploadPhieu(s);
     document.querySelectorAll('[data-submit]').forEach((b) => (b.onclick = async () => {
       const k = b.dataset.submit;
       const missing = k === 'hoan_thanh' ? stagesFor(s).filter(([x]) => x !== 'hoan_thanh' && !st[x]?.done_at).map(([, n]) => n) : [];
@@ -562,6 +618,7 @@
     else if (h.action === 'cap_nhat_cong_doan') text = `Cập nhật ${STAGE_NAME[d.cong_doan] || d.cong_doan}${d.lan_truoc ? ` (lần trước: ${fmtTs(d.lan_truoc)})` : ''}`;
     else if (h.action === 'gui_yeu_cau') text = `Gửi yêu cầu ${REQ_NAME[d.loai] || d.loai}${d.cong_doan ? ' ' + (STAGE_NAME[d.cong_doan] || '') : ''}${d.gia_tri ? ': ' + d.gia_tri : ''}. Lý do: ${d.ly_do || ''}`;
     else if (h.action === 'duyet_yeu_cau' || h.action === 'tu_choi_yeu_cau') text = `${h.action === 'duyet_yeu_cau' ? 'Duyệt' : 'Không duyệt'} yêu cầu ${REQ_NAME[d.loai] || d.loai}${d.ghi_chu ? '. Ghi chú: ' + d.ghi_chu : ''}`;
+    else if (h.action === 'tai_phieu') text = `Tải ${d.so_file || ''} file phiếu yêu cầu (lần ${d.lan || 1})`;
     else if (h.action === 'mo_khoa') text = `Mở khoá ${STAGE_NAME[d.cong_doan] || d.cong_doan}${d.ghi_chu ? '. Ghi chú: ' + d.ghi_chu : ''}`;
     else if (h.action === 'sua_mau') text = 'Sửa: ' + Object.entries(d).map(([k, x]) => `${FIELD_NAME[k] || k}: ${showVal(k, x.cu)} → ${showVal(k, x.moi)}`).join('; ');
     else text = h.action;
@@ -873,7 +930,7 @@
       const p = S.profiles.find((x) => x.id === b.dataset.more);
       const off = p.role === 'designer' ? ['Ngừng hoạt động', 'Cho hoạt động lại'] : ['Khoá', 'Mở lại'];
       openModal(`<h3>${esc(p.full_name)}</h3><div class="muted small" style="margin-bottom:10px">${esc(p.username)} · ${ROLE_NAME[p.role]}</div>
-        <div style="display:grid;gap:8px"><button class="btn" data-pw="${p.id}">Đặt lại mật khẩu</button><button class="btn" data-ed="${p.id}">Sửa tên / vai trò</button>
+        <div style="display:grid;gap:8px"><button class="btn" data-pw="${p.id}">Đặt lại mật khẩu</button><button class="btn" data-ed="${p.id}">Sửa tên, tên đăng nhập, vai trò</button>
         ${p.id !== S.me.id ? `<button class="btn ${p.active ? 'danger' : ''}" data-act="${p.id}">${p.active ? off[0] : off[1]}</button>` : ''}
         <button class="btn" id="mm-x">Đóng</button></div>`);
       $('#mm-x').onclick = closeModal;
@@ -925,7 +982,8 @@
     const isNew = !p;
     openModal(`<h3>${isNew ? (presetRole === 'designer' ? 'Thêm designer' : 'Tạo tài khoản') : 'Sửa tài khoản ' + esc(p.username)}</h3>
       <label>Họ tên hiển thị</label><input type="text" id="u-name" value="${esc(p?.full_name)}">
-      ${isNew ? `<label>Tên đăng nhập (chữ thường không dấu, ví dụ: tam, nguyen, sale.hung)</label><input type="text" id="u-user" autocapitalize="none">` : ''}
+      <label>Tên đăng nhập (chữ thường không dấu, ví dụ: tam, nguyen, sale.hung)</label><input type="text" id="u-user" autocapitalize="none" value="${esc(p?.username)}">
+      ${isNew ? '' : '<div class="muted small">Đổi tên đăng nhập thì mật khẩu giữ nguyên. Nhớ báo người đó dùng tên mới.</div>'}
       <label>Vai trò</label><select id="u-role">${Object.entries(ROLE_NAME).map(([k, n]) => `<option value="${k}" ${(p?.role || presetRole || 'designer') === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
       ${isNew ? '<label>Mật khẩu ban đầu (ít nhất 6 ký tự)</label><input type="text" id="u-pass" autocomplete="off">' : ''}
       <div class="err" id="u-err"></div><div class="row" style="margin-top:10px"><button class="btn primary" id="u-ok">${isNew ? 'Tạo' : 'Lưu'}</button><button class="btn" id="u-x">Huỷ</button></div>`);
@@ -933,7 +991,11 @@
     $('#u-ok').onclick = async () => {
       try {
         if (isNew) await callAdminFn({ action: 'create', username: $('#u-user').value, full_name: $('#u-name').value, role: $('#u-role').value, password: $('#u-pass').value });
-        else await callAdminFn({ action: 'update', user_id: p.id, full_name: $('#u-name').value, role: $('#u-role').value });
+        else {
+          const nu = $('#u-user').value.trim().toLowerCase();
+          if (nu !== p.username && !confirm(`Đổi tên đăng nhập từ "${p.username}" thành "${nu}"?\nNgười này sẽ phải đăng nhập bằng tên mới, mật khẩu giữ nguyên.`)) return;
+          await callAdminFn({ action: 'update', user_id: p.id, full_name: $('#u-name').value, role: $('#u-role').value, ...(nu !== p.username ? { username: nu } : {}) });
+        }
         closeModal(); toast(isNew ? 'Đã tạo tài khoản' : 'Đã lưu'); await refresh();
       } catch (e) { $('#u-err').textContent = errMsg(e); }
     };
@@ -958,12 +1020,14 @@
         <div class="row"><label style="margin:0">Mức trừ mặc định cho mỗi mẫu trễ</label><input type="number" step="0.05" min="0" id="s-ded" style="width:110px" value="${num(defaultDed())}">
         <button class="btn" id="s-ded-ok">Lưu</button></div>
         <div class="muted small">Mỗi mẫu có thể đặt mức riêng trong ô "Mức trừ khi trễ" của mẫu đó (hoặc cột "Mức trừ trễ" trên Google Sheet).</div></div>
-      <div class="card"><h2>Lưu file định mức (Google Drive)</h2>
-        <div class="small">Designer đăng hình hoặc PDF định mức, file được lưu vào thư mục Drive dưới đây, chia theo tháng. Cách lấy URL ứng dụng web có trong hướng dẫn (file DinhMuc.gs).</div>
+      <div class="card"><h2>Lưu file lên Google Drive</h2>
+        <div class="small">Designer đăng định mức và sale tải phiếu yêu cầu, file được lưu vào các thư mục Drive dưới đây, chia theo tháng. Cách lấy URL ứng dụng web có trong hướng dẫn (file DinhMuc.gs).</div>
         <label>URL ứng dụng web (kết thúc bằng /exec)</label><input id="s-dm-url" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(S.settings.drive_webapp_url || '')}">
-        <label>Thư mục gốc trên Drive (dán link hoặc mã thư mục)</label><input id="s-dm-folder" value="${esc(S.settings.drive_root_folder || '')}">
+        <label>Thư mục định mức (dán link hoặc mã thư mục)</label><input id="s-dm-folder" value="${esc(S.settings.drive_root_folder || '')}">
+        <label>Thư mục phiếu yêu cầu (dán link hoặc mã thư mục)</label><input id="s-ph-folder" value="${esc(S.settings.drive_phieu_folder || '')}">
         <div class="row" style="margin-top:8px"><button class="btn" id="s-dm-ok">Lưu</button>
-          ${S.settings.drive_root_folder ? `<a class="small" href="https://drive.google.com/drive/folders/${encodeURIComponent(S.settings.drive_root_folder)}" target="_blank" rel="noopener">Mở thư mục</a>` : ''}</div></div>
+          ${S.settings.drive_root_folder ? `<a class="small" href="https://drive.google.com/drive/folders/${encodeURIComponent(S.settings.drive_root_folder)}" target="_blank" rel="noopener">Mở thư mục định mức</a>` : ''}
+          ${S.settings.drive_phieu_folder ? `<a class="small" href="https://drive.google.com/drive/folders/${encodeURIComponent(S.settings.drive_phieu_folder)}" target="_blank" rel="noopener">Mở thư mục phiếu</a>` : ''}</div></div>
       <div class="card"><h2>Đồng bộ Google Sheet</h2>
         <div class="small">Trong file Google Sheet, bấm menu <b>Đồng bộ app &gt; Nhập mã đồng bộ</b> và dán mã dưới đây. Mã này cho phép đọc và sửa toàn bộ dữ liệu, chỉ đưa cho người quản lý file Sheet.</div>
         <div class="row" style="margin-top:8px"><input type="password" id="s-token" readonly style="width:auto;flex:1" value="">
@@ -987,12 +1051,13 @@
     }));
     $('#s-dm-ok').onclick = async () => {
       const url = $('#s-dm-url').value.trim();
-      const raw = $('#s-dm-folder').value.trim();
-      const folder = (raw.match(/\/folders\/([\w-]+)/) || [])[1] || (/^[\w-]{10,}$/.test(raw) ? raw : '');
+      const idOf = (raw) => (raw.match(/\/folders\/([\w-]+)/) || [])[1] || (/^[\w-]{10,}$/.test(raw) ? raw : '');
+      const raw = $('#s-dm-folder').value.trim(), rawPh = $('#s-ph-folder').value.trim();
+      const folder = idOf(raw), folderPh = idOf(rawPh);
       if (url && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return toast('URL ứng dụng web phải có dạng https://script.google.com/macros/s/.../exec', true);
-      if (raw && !folder) return toast('Không đọc được mã thư mục từ link này', true);
+      if ((raw && !folder) || (rawPh && !folderPh)) return toast('Không đọc được mã thư mục từ link này', true);
       try {
-        await run(sb.from('settings').upsert([{ key: 'drive_webapp_url', value: url }, { key: 'drive_root_folder', value: folder }]));
+        await run(sb.from('settings').upsert([{ key: 'drive_webapp_url', value: url }, { key: 'drive_root_folder', value: folder }, { key: 'drive_phieu_folder', value: folderPh }]));
         toast('Đã lưu'); await refresh();
       } catch (e) { toast(errMsg(e), true); }
     };
