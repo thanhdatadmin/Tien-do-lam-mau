@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = window.APP_CONFIG;
-  const APP_VERSION = '22/12a';
+  const APP_VERSION = '22/12d';
   const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
   const STAGES = [['rap', 'Rập'], ['cat', 'Cắt'], ['theu', 'Thêu'], ['in', 'In'], ['may', 'May'], ['hoan_thanh', 'Hoàn thành']];
   const STAGE_NAME = Object.fromEntries(STAGES);
@@ -41,6 +41,22 @@
     return m;
   }
   async function run(p) { const { data, error } = await p; if (error) throw error; return data; }
+  // Máy chủ chỉ trả tối đa 1000 dòng mỗi lần, nên đọc từng trang cho tới hết
+  async function fetchAll(make) {
+    const out = [];
+    for (let from = 0; ; from += 1000) {
+      const d = await run(make().range(from, from + 999));
+      out.push(...d);
+      if (d.length < 1000) return out;
+    }
+  }
+  // Chặn bấm 2 lần khi đang gửi lên máy chủ
+  let busy = false;
+  async function once(fn) {
+    if (busy) return;
+    busy = true;
+    try { await fn(); } finally { busy = false; }
+  }
   function openModal(html) { $('#modal-box').innerHTML = html; $('#modal').classList.remove('hidden'); }
   function closeModal() { $('#modal').classList.add('hidden'); $('#modal-box').innerHTML = ''; }
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
@@ -72,15 +88,30 @@
     return '<div class="chips">' + stagesFor(s).map(([k, n]) => `<span class="chip ${st[k]?.done_at ? 'done' : ''}">${n}</span>`).join('') + '</div>';
   }
 
+  // Dòng gọn cho điện thoại
+  const SHORT = { rap: 'Rập', cat: 'Cắt', theu: 'Thêu', in: 'In', may: 'May', hoan_thanh: 'Xong' };
+  function mRow(s) {
+    const st = S.stages[s.id] || {};
+    const cat = catOf(s.category_id)?.name || s.old_category || '';
+    const des = !isDesigner() && s.designer_id ? userName(s.designer_id) : '';
+    const saleDes = [s.sale_name, des].filter(Boolean).join(' → ');
+    const info = [s.customer, saleDes, cat, fmtNum(s.points) + 'đ'].filter(Boolean).map(esc).join(' · ');
+    return `<div class="mrow" data-id="${s.id}">
+      <div class="l1"><b>${esc(s.product_name)}</b> <span class="muted small">#${s.id}</span>${s.status ? ` <span class="tag">${esc(s.status)}</span>` : ''}</div>
+      <div class="l2">${info}</div>
+      <div class="l3">${dueTag(s)}${s.expected_date && !s.actual_at ? ` <span class="muted small">${fmtD(s.expected_date)}</span>` : ''}
+        <span class="dots">${stagesFor(s).map(([k]) => `<span class="dot ${st[k]?.done_at ? 'done' : ''}">${SHORT[k]}</span>`).join('')}</span></div></div>`;
+  }
+
   // ---------- tải dữ liệu ----------
   async function loadAll() {
     const [profiles, cats, settings, samples, stages, requests, notifs, sales] = await Promise.all([
       run(sb.from('profiles').select('*').order('full_name')),
       run(sb.from('categories').select('*').order('sort')),
       run(sb.from('settings').select('*')),
-      run(sb.from('samples').select('*').order('id', { ascending: false }).limit(5000)),
-      run(sb.from('sample_stages').select('*').limit(30000)),
-      run(sb.from('requests').select('*').order('requested_at', { ascending: false }).limit(2000)),
+      fetchAll(() => sb.from('samples').select('*').order('id', { ascending: false })),
+      fetchAll(() => sb.from('sample_stages').select('*').order('sample_id').order('stage')),
+      fetchAll(() => sb.from('requests').select('*').order('requested_at', { ascending: false })),
       run(sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(100)),
       run(sb.from('sales').select('*').order('sort')),
     ]);
@@ -97,11 +128,20 @@
     const { data } = await sb.auth.getSession();
     if (!data.session) return showLogin();
     const prof = await sb.from('profiles').select('*').eq('id', data.session.user.id).maybeSingle();
-    if (!prof.data || !prof.data.active) { await sb.auth.signOut(); return showLogin('Tài khoản chưa được cấp quyền hoặc đã bị khoá'); }
+    if (!prof.data || !prof.data.active) { await sb.auth.signOut({ scope: 'local' }); return showLogin('Tài khoản chưa được cấp quyền hoặc đã bị khoá'); }
     S.me = prof.data;
     S.tab = isAdmin() ? 'tong_quan' : isDesigner() ? 'mau' : 'mau';
     await refresh();
     setInterval(pollNotifs, 60000);
+    // Tự tải lại dữ liệu khi quay lại app, và mỗi 3 phút nếu đang mở app mà không mở hộp thoại nào
+    let last = Date.now();
+    const soft = () => {
+      if (document.visibilityState !== 'visible' || busy || !$('#modal').classList.contains('hidden')) return;
+      if (Date.now() - last < 60000) return;
+      last = Date.now(); refresh();
+    };
+    document.addEventListener('visibilitychange', soft);
+    setInterval(() => { if (Date.now() - last >= 180000) soft(); }, 30000);
   }
   async function pollNotifs() {
     try { S.notifs = await run(sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(100)); renderTop(); } catch (_) {}
@@ -198,7 +238,8 @@
       <div class="main" id="view"></div>
       <div class="muted small no-print" style="text-align:center;padding:6px 0 14px">Phiên bản ${APP_VERSION}</div>`;
     renderTop();
-    $('#btn-out').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+    const at = document.querySelector('.tab.active'); if (at && at.scrollIntoView) at.scrollIntoView({ inline: 'center', block: 'nearest' });
+    $('#btn-out').onclick = async () => { await sb.auth.signOut({ scope: 'local' }); location.reload(); };
     $('#btn-pass').onclick = changeMyPassword;
     $('#bell').onclick = showNotifs;
     document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { S.tab = b.dataset.tab; render(); }));
@@ -303,7 +344,8 @@
     const draw = () => {
       const rows = filtered();
       $('#list').innerHTML = `<div class="muted small" style="margin-bottom:6px">${rows.length} mẫu</div>
-        <div class="scroll"><table class="tbl cards"><thead><tr><th>Mã</th><th>Tên sản phẩm</th><th>Khách / Sale</th><th>Loại</th>
+        <div class="mob">${rows.slice(0, 500).map(mRow).join('')}</div>
+        <div class="scroll desk"><table class="tbl cards"><thead><tr><th>Mã</th><th>Tên sản phẩm</th><th>Khách / Sale</th><th>Loại</th>
         ${!isDesigner() ? '<th>Designer</th>' : ''}<th>Dự kiến trả</th><th>Hạn</th><th>Công đoạn</th><th class="num">Điểm</th></tr></thead><tbody>
         ${rows.slice(0, 500).map((s) => `<tr class="click" data-id="${s.id}">
           <td data-l="Mã">#${s.id}</td>
@@ -389,13 +431,17 @@
     $('#d-x').onclick = closeModal;
     if ($('#d-edit')) $('#d-edit').onclick = () => editSample(s);
     if ($('#d-accept')) $('#d-accept').onclick = async () => {
-      try { await run(sb.rpc('accept_sample', { p_sample: id })); toast('Đã nhận mẫu'); await loadAll(); render(); openSample(id); } catch (e) { toast(errMsg(e), true); }
+      await once(async () => { try { await run(sb.rpc('accept_sample', { p_sample: id })); toast('Đã nhận mẫu'); await loadAll(); render(); openSample(id); } catch (e) { toast(errMsg(e), true); } });
     };
     document.querySelectorAll('[data-submit]').forEach((b) => (b.onclick = async () => {
       const k = b.dataset.submit;
-      if (!confirm(`Xác nhận đã xong công đoạn ${STAGE_NAME[k]}?\nSau khi cập nhật, công đoạn sẽ bị khoá và không sửa được.`)) return;
-      try { await run(sb.rpc('submit_stage', { p_sample: id, p_stage: k })); toast(`Đã ghi nhận ${STAGE_NAME[k]}`); await loadAll(); render(); openSample(id); }
-      catch (e) { toast(errMsg(e), true); }
+      const missing = k === 'hoan_thanh' ? stagesFor(s).filter(([x]) => x !== 'hoan_thanh' && !st[x]?.done_at).map(([, n]) => n) : [];
+      if (!confirm(`Xác nhận đã xong công đoạn ${STAGE_NAME[k]}?\nSau khi cập nhật, công đoạn sẽ bị khoá và không sửa được.` +
+        (missing.length ? `\n\nLưu ý: chưa cập nhật ${missing.join(', ')}.` : ''))) return;
+      await once(async () => {
+        try { await run(sb.rpc('submit_stage', { p_sample: id, p_stage: k })); toast(`Đã ghi nhận ${STAGE_NAME[k]}`); await loadAll(); render(); openSample(id); }
+        catch (e) { toast(errMsg(e), true); }
+      });
     }));
     document.querySelectorAll('[data-unlockreq]').forEach((b) => (b.onclick = () => requestForm(s, 'unlock', b.dataset.unlockreq)));
     document.querySelectorAll('[data-unlock]').forEach((b) => (b.onclick = async () => {
@@ -477,8 +523,11 @@
     }
     const note = prompt(approve ? 'Ghi chú khi duyệt (không bắt buộc):' : 'Lý do không duyệt (không bắt buộc):', '');
     if (note === null) return;
-    try { await run(sb.rpc('decide_request', { p_id: id, p_approve: approve, p_note: note, p_value: value })); toast(approve ? 'Đã duyệt' : 'Đã từ chối'); await loadAll(); render(); after && after(); }
-    catch (e) { toast(errMsg(e), true); }
+    await once(async () => {
+      try { await run(sb.rpc('decide_request', { p_id: id, p_approve: approve, p_note: note, p_value: value })); toast(approve ? 'Đã duyệt' : 'Đã từ chối'); }
+      catch (e) { toast(errMsg(e), true); }
+      await loadAll(); render(); after && after();
+    });
   }
 
   function requestForm(s, kind, stage) {
@@ -588,7 +637,7 @@
       groups.map(([name, fn, cls]) => {
         const list = open.filter((s) => fn(daysLeft(s))).sort((a, b) => daysLeft(a) - daysLeft(b));
         return `<div class="card"><h2>${name} <span class="tag ${cls}">${list.length}</span></h2>
-          ${list.length ? `<div class="scroll"><table class="tbl cards"><tbody>${list.map((s) => `<tr class="click" data-id="${s.id}">
+          ${list.length ? `<div class="mob">${list.map(mRow).join('')}</div><div class="scroll desk"><table class="tbl cards"><tbody>${list.map((s) => `<tr class="click" data-id="${s.id}">
             <td data-l="Mã">#${s.id}</td><td data-l="Tên SP" class="full"><b>${esc(s.product_name)}</b></td>
             ${!isDesigner() ? `<td data-l="Designer">${esc(userName(s.designer_id))}</td>` : ''}
             <td data-l="Dự kiến trả">${fmtD(s.expected_date)}</td><td data-l="Hạn">${dueTag(s)}</td><td data-l="Công đoạn" class="full">${chips(s)}</td></tr>`).join('')}
@@ -621,7 +670,15 @@
     catch (e) { $('#k-list').textContent = errMsg(e); return; }
     const medal = { 1: ['Top 1', '#fde68a', '#92400e'], 2: ['Top 2', '#e5e7eb', '#374151'], 3: ['Top 3', '#fed7aa', '#9a3412'] };
     $('#k-list').className = '';
-    $('#k-list').innerHTML = rows.length ? `<div class="scroll"><table class="tbl cards"><thead><tr><th>Hạng</th><th>Designer</th>
+    $('#k-list').innerHTML = rows.length ? `<div class="mob">${rows.map((r) => {
+        const net = Number(r.diem_thuc); const md = net > 0 ? medal[r.hang] : null; const me = r.designer_id === S.me.id;
+        return `<div class="mrow rk" style="${md ? `background:${md[1]}40` : ''}${me ? ';border-color:var(--primary)' : ''}">
+          <span class="rk-b" style="${md ? `background:${md[1]};color:${md[2]}` : ''}">${md ? md[0] : (net > 0 ? '#' + r.hang : '—')}</span>
+          <div class="grow"><b>${esc(r.full_name)}</b>${me ? ' <span class="tag info">Bạn</span>' : ''}
+            <div class="l2">${r.so_mau} mẫu xong · ${r.so_tre} trễ${Number(r.diem_tru) ? ` · trừ ${fmtNum(r.diem_tru)}` : ''}</div></div>
+          <div class="rk-p">${fmtNum(net)}<span>điểm</span></div></div>`;
+      }).join('')}</div>
+      <div class="scroll desk"><table class="tbl cards"><thead><tr><th>Hạng</th><th>Designer</th>
       <th class="num">Số mẫu xong</th><th class="num">Tổng điểm</th><th class="num">Mẫu trễ</th><th class="num">Điểm trừ</th><th class="num">Điểm thực nhận</th></tr></thead><tbody>
       ${rows.map((r) => {
         const md = Number(r.diem_thuc) > 0 ? medal[r.hang] : null;
@@ -680,8 +737,12 @@
       </tbody></table></div></div>`;
     $('#r-month').onchange = (e) => { S.reportMonth = e.target.value; render(); };
     $('#r-pdf').onclick = () => window.print();
-    $('#r-xlsx').onclick = () => {
-      if (!window.XLSX) return toast('Chưa tải được thư viện Excel, thử lại sau', true);
+    $('#r-xlsx').onclick = async () => {
+      if (!window.XLSX) {
+        toast('Đang chuẩn bị file Excel...');
+        try { await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'); }
+        catch (_) { return toast('Không tải được thư viện Excel, kiểm tra mạng rồi thử lại', true); }
+      }
       const wb = XLSX.utils.book_new();
       const sum = [['Designer', 'Số mẫu', 'Tổng điểm', 'Mẫu trễ', 'Điểm trừ', 'Điểm thực nhận']]
         .concat(desList.map((d) => [d.name, d.count, r2(d.points), d.late, r2(d.ded), r2(d.net)]))
@@ -698,14 +759,25 @@
     };
   }
   const r2 = (x) => Math.round(Number(x || 0) * 100) / 100;
+  function loadScript(src) {
+    return new Promise((ok, fail) => { const el = document.createElement('script'); el.src = src; el.onload = ok; el.onerror = fail; document.head.appendChild(el); });
+  }
 
   // ---------- Tài khoản (quản lý) ----------
+  const accSorted = () => [...S.profiles].sort((a, b) => (b.active - a.active) || (a.role > b.role ? 1 : a.role < b.role ? -1 : 0) || a.full_name.localeCompare(b.full_name));
   function viewAccounts(v) {
     v.innerHTML = `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Tài khoản</h2><button class="btn" id="a-new-des">+ Thêm designer</button><button class="btn primary" id="a-new">+ Tạo tài khoản</button></div>
       <div class="muted small" style="margin:6px 0">Người dùng đăng nhập bằng tên đăng nhập và mật khẩu, không cần email. Quên mật khẩu thì bấm "Đặt lại mật khẩu".
       Bớt designer: bấm "Ngừng hoạt động". Người đó không đăng nhập được, không hiện khi giao mẫu, nhưng mẫu và điểm cũ vẫn giữ trong báo cáo.</div>
-      <div class="scroll"><table class="tbl cards"><thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Vai trò</th><th>Trạng thái</th><th class="num">Mẫu đang làm</th><th></th></tr></thead><tbody>
-      ${[...S.profiles].sort((a, b) => (b.active - a.active) || (a.role > b.role ? 1 : a.role < b.role ? -1 : 0) || a.full_name.localeCompare(b.full_name)).map((p) => {
+      <div class="mob">${accSorted().map((p) => {
+        const openN = S.samples.filter((s) => s.designer_id === p.id && !s.actual_at).length;
+        return `<div class="mrow"><div class="row" style="flex-wrap:nowrap"><div class="grow" style="min-width:0">
+          <div class="l1"><b>${esc(p.full_name)}</b> <span class="tag">${ROLE_NAME[p.role]}</span>${p.active ? '' : ` <span class="tag bad">${p.role === 'designer' ? 'Đã nghỉ' : 'Đã khoá'}</span>`}</div>
+          <div class="l2">${esc(p.username)}${p.role === 'designer' ? ` · ${openN} mẫu đang làm` : ''}</div></div>
+          <button class="btn sm" data-more="${p.id}" aria-label="Thao tác">⋯</button></div></div>`;
+      }).join('')}</div>
+      <div class="scroll desk"><table class="tbl cards"><thead><tr><th>Họ tên</th><th>Tên đăng nhập</th><th>Vai trò</th><th>Trạng thái</th><th class="num">Mẫu đang làm</th><th></th></tr></thead><tbody>
+      ${accSorted().map((p) => {
         const isDes = p.role === 'designer';
         const openN = S.samples.filter((s) => s.designer_id === p.id && !s.actual_at).length;
         const off = isDes ? ['Ngừng hoạt động', 'Cho hoạt động lại', 'Đã nghỉ'] : ['Khoá', 'Mở lại', 'Đã khoá'];
@@ -718,6 +790,19 @@
       </tbody></table></div></div>`;
     $('#a-new').onclick = () => accountForm(null);
     $('#a-new-des').onclick = () => accountForm(null, 'designer');
+    bindAcc(v);
+    v.querySelectorAll('[data-more]').forEach((b) => (b.onclick = () => {
+      const p = S.profiles.find((x) => x.id === b.dataset.more);
+      const off = p.role === 'designer' ? ['Ngừng hoạt động', 'Cho hoạt động lại'] : ['Khoá', 'Mở lại'];
+      openModal(`<h3>${esc(p.full_name)}</h3><div class="muted small" style="margin-bottom:10px">${esc(p.username)} · ${ROLE_NAME[p.role]}</div>
+        <div style="display:grid;gap:8px"><button class="btn" data-pw="${p.id}">Đặt lại mật khẩu</button><button class="btn" data-ed="${p.id}">Sửa tên / vai trò</button>
+        ${p.id !== S.me.id ? `<button class="btn ${p.active ? 'danger' : ''}" data-act="${p.id}">${p.active ? off[0] : off[1]}</button>` : ''}
+        <button class="btn" id="mm-x">Đóng</button></div>`);
+      $('#mm-x').onclick = closeModal;
+      bindAcc($('#modal-box'));
+    }));
+  }
+  function bindAcc(v) {
     v.querySelectorAll('[data-ed]').forEach((b) => (b.onclick = () => accountForm(S.profiles.find((p) => p.id === b.dataset.ed))));
     v.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => {
       const p = S.profiles.find((x) => x.id === b.dataset.pw);
@@ -779,7 +864,11 @@
   // ---------- Cài đặt (quản lý) ----------
   async function viewSettings(v) {
     v.innerHTML = `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Phân loại mẫu và điểm mặc định</h2><button class="btn primary" id="c-new">+ Thêm loại</button></div>
-      <div class="scroll" style="margin-top:8px"><table class="tbl cards"><thead><tr><th>Tên loại</th><th class="num">Điểm mặc định</th><th class="num">Tối thiểu</th><th class="num">Tối đa</th><th>Mô tả</th><th>Đang dùng</th><th></th></tr></thead><tbody>
+      <div class="mob" style="margin-top:8px">${S.cats.map((c) => `<div class="mrow" data-cat="${c.id}">
+        <div class="row" style="flex-wrap:nowrap"><b class="grow">${esc(c.name)}</b>${c.active ? '' : '<span class="tag">Đã ẩn</span>'}
+        <b>${num(c.default_points)}${c.min_points != null && c.max_points != null ? `-${num(c.max_points)}` : ''}đ</b></div>
+        ${c.description ? `<div class="l2">${esc(c.description)}</div>` : ''}</div>`).join('')}</div>
+      <div class="scroll desk" style="margin-top:8px"><table class="tbl cards"><thead><tr><th>Tên loại</th><th class="num">Điểm mặc định</th><th class="num">Tối thiểu</th><th class="num">Tối đa</th><th>Mô tả</th><th>Đang dùng</th><th></th></tr></thead><tbody>
       ${S.cats.map((c) => `<tr><td data-l="Tên" class="full"><b>${esc(c.name)}</b></td><td data-l="Mặc định" class="num">${num(c.default_points)}</td><td data-l="Tối thiểu" class="num">${num(c.min_points)}</td>
         <td data-l="Tối đa" class="num">${num(c.max_points)}</td><td data-l="Mô tả" class="small full">${esc(c.description)}</td><td data-l="Đang dùng">${c.active ? 'Có' : 'Không'}</td>
         <td data-l="" class="full"><button class="btn sm" data-cat="${c.id}">Sửa</button></td></tr>`).join('')}</tbody></table></div></div>
