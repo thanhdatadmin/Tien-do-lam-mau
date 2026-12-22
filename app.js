@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = window.APP_CONFIG;
-  const APP_VERSION = '22/12g';
+  const APP_VERSION = '22/12h';
   const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
   const STAGES = [['rap', 'Rập'], ['cat', 'Cắt'], ['theu', 'Thêu'], ['in', 'In'], ['may', 'May'], ['hoan_thanh', 'Đăng định mức']];
   const STAGE_NAME = Object.fromEntries(STAGES);
@@ -563,7 +563,8 @@
     $('#d-x').onclick = closeModal;
     if ($('#d-edit')) $('#d-edit').onclick = () => editSample(s);
     if ($('#d-accept')) $('#d-accept').onclick = async () => {
-      await once(async () => { try { await run(sb.rpc('accept_sample', { p_sample: id })); toast('Đã nhận mẫu'); await loadAll(); render(); openSample(id); } catch (e) { toast(errMsg(e), true); } });
+      if (!confirm('Nhận mẫu này? Ngày bắt đầu làm mẫu sẽ được đặt là hôm nay.')) return;
+      await once(async () => { try { await run(sb.rpc('accept_sample', { p_sample: id })); toast('Đã nhận mẫu, ngày bắt đầu là hôm nay'); await loadAll(); render(); openSample(id); } catch (e) { toast(errMsg(e), true); } });
     };
     document.querySelectorAll('[data-dm]').forEach((b) => (b.onclick = () => uploadDinhMuc(s)));
     if ($('#d-phieu')) $('#d-phieu').onclick = () => uploadPhieu(s);
@@ -614,7 +615,7 @@
     const d = h.detail || {};
     let text = '';
     if (h.action === 'tao_mau') text = 'Tạo mẫu';
-    else if (h.action === 'nhan_mau') text = 'Nhận mẫu';
+    else if (h.action === 'nhan_mau') text = 'Nhận mẫu' + (d.ngay_bat_dau ? `, ngày bắt đầu đặt thành ${fmtD(d.ngay_bat_dau)}${d.ngay_bat_dau_cu ? ` (trước đó ${fmtD(d.ngay_bat_dau_cu)})` : ''}` : '');
     else if (h.action === 'cap_nhat_cong_doan') text = `Cập nhật ${STAGE_NAME[d.cong_doan] || d.cong_doan}${d.lan_truoc ? ` (lần trước: ${fmtTs(d.lan_truoc)})` : ''}`;
     else if (h.action === 'gui_yeu_cau') text = `Gửi yêu cầu ${REQ_NAME[d.loai] || d.loai}${d.cong_doan ? ' ' + (STAGE_NAME[d.cong_doan] || '') : ''}${d.gia_tri ? ': ' + d.gia_tri : ''}. Lý do: ${d.ly_do || ''}`;
     else if (h.action === 'duyet_yeu_cau' || h.action === 'tu_choi_yeu_cau') text = `${h.action === 'duyet_yeu_cau' ? 'Duyệt' : 'Không duyệt'} yêu cầu ${REQ_NAME[d.loai] || d.loai}${d.ghi_chu ? '. Ghi chú: ' + d.ghi_chu : ''}`;
@@ -901,7 +902,7 @@
   // ---------- Tài khoản (quản lý) ----------
   const accSorted = () => [...S.profiles].sort((a, b) => (b.active - a.active) || (a.role > b.role ? 1 : a.role < b.role ? -1 : 0) || a.full_name.localeCompare(b.full_name));
   function viewAccounts(v) {
-    v.innerHTML = `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Tài khoản</h2><button class="btn" id="a-new-des">+ Thêm designer</button><button class="btn primary" id="a-new">+ Tạo tài khoản</button></div>
+    v.innerHTML = `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Tài khoản</h2><button class="btn primary" id="a-new">+ Tạo tài khoản</button></div>
       <div class="muted small" style="margin:6px 0">Người dùng đăng nhập bằng tên đăng nhập và mật khẩu, không cần email. Quên mật khẩu thì bấm "Đặt lại mật khẩu".
       Bớt designer: bấm "Ngừng hoạt động". Người đó không đăng nhập được, không hiện khi giao mẫu, nhưng mẫu và điểm cũ vẫn giữ trong báo cáo.</div>
       <div class="mob">${accSorted().map((p) => {
@@ -924,7 +925,6 @@
       }).join('')}
       </tbody></table></div></div>`;
     $('#a-new').onclick = () => accountForm(null);
-    $('#a-new-des').onclick = () => accountForm(null, 'designer');
     bindAcc(v);
     v.querySelectorAll('[data-more]').forEach((b) => (b.onclick = () => {
       const p = S.profiles.find((x) => x.id === b.dataset.more);
