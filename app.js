@@ -2,9 +2,9 @@
 (function () {
   'use strict';
   const C = window.APP_CONFIG;
-  const APP_VERSION = '22/12d';
+  const APP_VERSION = '22/12e';
   const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
-  const STAGES = [['rap', 'Rập'], ['cat', 'Cắt'], ['theu', 'Thêu'], ['in', 'In'], ['may', 'May'], ['hoan_thanh', 'Hoàn thành']];
+  const STAGES = [['rap', 'Rập'], ['cat', 'Cắt'], ['theu', 'Thêu'], ['in', 'In'], ['may', 'May'], ['hoan_thanh', 'Đăng định mức']];
   const STAGE_NAME = Object.fromEntries(STAGES);
   const ROLE_NAME = { admin: 'Quản lý', designer: 'Designer', sale: 'Sale' };
   const REQ_NAME = { unlock: 'Mở khoá công đoạn', points: 'Đổi điểm', start_date: 'Đổi ngày bắt đầu', expected_date: 'Đổi ngày dự kiến trả' };
@@ -89,7 +89,7 @@
   }
 
   // Dòng gọn cho điện thoại
-  const SHORT = { rap: 'Rập', cat: 'Cắt', theu: 'Thêu', in: 'In', may: 'May', hoan_thanh: 'Xong' };
+  const SHORT = { rap: 'Rập', cat: 'Cắt', theu: 'Thêu', in: 'In', may: 'May', hoan_thanh: 'Định mức' };
   function mRow(s) {
     const st = S.stages[s.id] || {};
     const cat = catOf(s.category_id)?.name || s.old_category || '';
@@ -203,6 +203,12 @@
   }
   async function readFnError(err) {
     try { const b = await err.context.json(); return b.error || err.message; } catch (_) { return err.message; }
+  }
+  async function callFn(name, body) {
+    const r = await sb.functions.invoke(name, { body });
+    if (r.error) throw new Error(await readFnError(r.error));
+    if (r.data?.error) throw new Error(r.data.error);
+    return r.data;
   }
   async function callAdminFn(body) {
     const r = await sb.functions.invoke('admin-users', { body });
@@ -369,6 +375,72 @@
     if ($('#btn-new')) $('#btn-new').onclick = () => editSample(null);
   }
 
+  // ---------- Đăng định mức ----------
+  const DM_MIME = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf' };
+  const dmMime = (f) => (Object.values(DM_MIME).includes(f.type) ? f.type : DM_MIME[(f.name.split('.').pop() || '').toLowerCase()] || '');
+  const fmtSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+  function readB64(f) {
+    return new Promise((ok, fail) => {
+      const r = new FileReader();
+      r.onload = () => ok(String(r.result).split(',')[1] || '');
+      r.onerror = () => fail(new Error('Không đọc được file ' + f.name));
+      r.readAsDataURL(f);
+    });
+  }
+  function dmCheck(files) {
+    if (!files.length) return 'Chọn ít nhất 1 file định mức';
+    if (files.length > 3) return 'Tối đa 3 file mỗi lần';
+    for (const f of files) {
+      if (!dmMime(f)) return `File "${f.name}" không phải hình JPG, PNG hoặc PDF`;
+      if (f.size > 10 * 1048576) return `File "${f.name}" lớn hơn 10 MB`;
+      if (!f.size) return `File "${f.name}" trống`;
+    }
+    return '';
+  }
+  function uploadDinhMuc(s) {
+    const st = S.stages[s.id] || {};
+    const missing = stagesFor(s).filter(([x]) => x !== 'hoan_thanh' && !st[x]?.done_at).map(([, n]) => n);
+    openModal(`<h3>Đăng định mức · #${s.id} ${esc(s.product_name)}</h3>
+      <div class="small">Chọn 1 đến 3 file: hình JPG, PNG hoặc PDF, mỗi file tối đa 10 MB. File được lưu vào Google Drive của quản lý.</div>
+      <div class="small" style="margin-top:6px"><b>Đăng xong là mẫu tính hoàn thành và công đoạn bị khoá.</b> Gửi sai thì bấm "Xin mở khoá" để gửi lại.</div>
+      ${missing.length ? `<div style="margin-top:8px"><span class="tag warn">Lưu ý: chưa cập nhật ${esc(missing.join(', '))}</span></div>` : ''}
+      <input type="file" id="dm-files" accept="image/jpeg,image/png,application/pdf,.jpg,.jpeg,.png,.pdf" multiple style="margin-top:12px">
+      <div id="dm-list" style="margin-top:6px"></div>
+      <div class="row" style="margin-top:12px"><button class="btn primary" id="dm-ok">Đăng định mức</button><button class="btn" id="dm-x">Huỷ</button></div>`);
+    $('#dm-x').onclick = () => openSample(s.id);
+    $('#dm-files').onchange = () => {
+      const files = [...$('#dm-files').files];
+      const bad = dmCheck(files);
+      $('#dm-list').innerHTML = files.map((f) => `<div class="small">${esc(f.name)} <span class="muted">· ${fmtSize(f.size)}</span></div>`).join('') +
+        (bad && files.length ? `<div class="small" style="color:var(--bad,#c0392b)">${esc(bad)}</div>` : '');
+    };
+    $('#dm-ok').onclick = () => once(async () => {
+      const files = [...$('#dm-files').files];
+      const bad = dmCheck(files);
+      if (bad) return toast(bad, true);
+      if (!confirm(`Đăng ${files.length} file định mức cho mẫu #${s.id}?\nĐăng xong mẫu tính hoàn thành và công đoạn bị khoá.` +
+        (missing.length ? `\n\nLưu ý: chưa cập nhật ${missing.join(', ')}.` : ''))) return;
+      const btn = $('#dm-ok'); btn.disabled = true; btn.textContent = 'Đang tải lên...';
+      try {
+        const t = await callFn('dinh-muc', { action: 'ticket', sample_id: s.id });
+        const data = await Promise.all(files.map(readB64));
+        const r = await fetch(t.url, {
+          method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ ticket: t.ticket, files: files.map((f, i) => ({ name: f.name, mime: dmMime(f), data: data[i] })) }),
+        });
+        let d = null;
+        try { d = await r.json(); } catch (_) {}
+        if (!d) throw new Error('Google Drive không trả lời đúng. Báo quản lý kiểm tra phần cài đặt lưu định mức.');
+        if (d.error) throw new Error(d.error);
+        toast('Đã đăng định mức, mẫu đã hoàn thành');
+        await loadAll(); render(); openSample(s.id);
+      } catch (e) {
+        toast(errMsg(e) === 'Failed to fetch' ? 'Không gửi được file. Kiểm tra mạng hoặc báo quản lý kiểm tra phần cài đặt lưu định mức.' : errMsg(e), true);
+        if ($('#dm-ok')) { btn.disabled = false; btn.textContent = 'Đăng định mức'; }
+      }
+    });
+  }
+
   // ---------- Chi tiết mẫu ----------
   async function openSample(id) {
     const s = S.samples.find((x) => x.id === id);
@@ -379,23 +451,28 @@
     const pendingUnlock = (stage) => reqs.some((r) => r.kind === 'unlock' && r.stage === stage && r.status === 'pending');
     const pointsUsed = reqs.filter((r) => r.kind === 'points' && r.status !== 'cancelled').length;
     const cat = catOf(s.category_id);
+    let files = [];
+    try { files = await run(sb.from('sample_files').select('*').eq('sample_id', id).order('uploaded_at')); } catch (_) {}
+    const fileLinks = files.filter((f) => /^https:\/\/drive\.google\.com\//.test(f.url)).map((f) =>
+      `<div class="small"><a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.name)}</a> <span class="muted">· lần ${f.attempt} · ${fmtTs(f.uploaded_at)}</span></div>`).join('');
 
     const stageRows = stagesFor(s).map(([k, n]) => {
       const x = st[k];
       let right = '';
+      const dm = k === 'hoan_thanh';
       if (x?.done_at && x.locked) {
         right = '<span class="tag">Đã khoá</span>';
         if (mine && !s.paused) right += pendingUnlock(k) ? ' <span class="tag warn">Đang xin mở khoá</span>' : ` <button class="btn sm" data-unlockreq="${k}">Xin mở khoá</button>`;
         if (isAdmin()) right += ` <button class="btn sm danger" data-unlock="${k}">Mở khoá</button>`;
       } else if (x?.done_at && !x.locked) {
         right = '<span class="tag warn">Đã mở khoá, được cập nhật lại 1 lần</span>';
-        if (mine && !s.paused) right += ` <button class="btn sm ok" data-submit="${k}">Cập nhật lại</button>`;
+        if (mine && !s.paused) right += dm ? ` <button class="btn sm ok" data-dm="1">Đăng lại định mức</button>` : ` <button class="btn sm ok" data-submit="${k}">Cập nhật lại</button>`;
       } else if (mine && !s.paused) {
-        right = `<button class="btn sm ok" data-submit="${k}">Cập nhật xong</button>`;
+        right = dm ? `<button class="btn sm ok" data-dm="1">Đăng định mức</button>` : `<button class="btn sm ok" data-submit="${k}">Cập nhật xong</button>`;
       } else right = '<span class="muted small">Chưa xong</span>';
       return `<div class="stage"><span class="name">${n}</span>
         <span class="when">${x?.done_at ? `${fmtTs(x.done_at)}${x.unlock_count ? ` <span class="muted small">(đã mở khoá ${x.unlock_count} lần)</span>` : ''}` : '<span class="muted">—</span>'}</span>
-        <span>${right}</span></div>`;
+        <span>${right}</span></div>${dm && fileLinks ? `<div class="dm-files">${fileLinks}</div>` : ''}`;
     }).join('');
 
     openModal(`<div class="row"><h3 class="grow" style="margin:0">#${s.id} · ${esc(s.product_name)}</h3>
@@ -418,7 +495,7 @@
         <button class="btn sm" id="d-points" ${pointsUsed >= 2 ? 'disabled' : ''}>Đề xuất đổi điểm (còn ${Math.max(0, 2 - pointsUsed)} lần)</button>
         <button class="btn sm" id="d-date">Đề xuất đổi ngày</button></div>` : ''}
       <h4 style="margin:16px 0 4px">Công đoạn</h4>
-      <div class="muted small">Bấm "Cập nhật xong" thì hệ thống ghi giờ và khoá công đoạn đó. Cập nhật sai thì bấm "Xin mở khoá" để quản lý mở lại 1 lần.</div>
+      <div class="muted small">Bấm "Cập nhật xong" thì hệ thống ghi giờ và khoá công đoạn đó. Cập nhật sai thì bấm "Xin mở khoá" để quản lý mở lại 1 lần. Công đoạn cuối: đăng hình hoặc PDF định mức là mẫu hoàn thành.</div>
       ${stageRows}
       <div class="grid2" style="margin-top:10px">
         <div><label>NVL yêu cầu</label><textarea id="d-nvl" ${mine || isAdmin() ? '' : 'disabled'}>${esc(s.nvl)}</textarea></div>
@@ -433,6 +510,7 @@
     if ($('#d-accept')) $('#d-accept').onclick = async () => {
       await once(async () => { try { await run(sb.rpc('accept_sample', { p_sample: id })); toast('Đã nhận mẫu'); await loadAll(); render(); openSample(id); } catch (e) { toast(errMsg(e), true); } });
     };
+    document.querySelectorAll('[data-dm]').forEach((b) => (b.onclick = () => uploadDinhMuc(s)));
     document.querySelectorAll('[data-submit]').forEach((b) => (b.onclick = async () => {
       const k = b.dataset.submit;
       const missing = k === 'hoan_thanh' ? stagesFor(s).filter(([x]) => x !== 'hoan_thanh' && !st[x]?.done_at).map(([, n]) => n) : [];
@@ -880,6 +958,12 @@
         <div class="row"><label style="margin:0">Mức trừ mặc định cho mỗi mẫu trễ</label><input type="number" step="0.05" min="0" id="s-ded" style="width:110px" value="${num(defaultDed())}">
         <button class="btn" id="s-ded-ok">Lưu</button></div>
         <div class="muted small">Mỗi mẫu có thể đặt mức riêng trong ô "Mức trừ khi trễ" của mẫu đó (hoặc cột "Mức trừ trễ" trên Google Sheet).</div></div>
+      <div class="card"><h2>Lưu file định mức (Google Drive)</h2>
+        <div class="small">Designer đăng hình hoặc PDF định mức, file được lưu vào thư mục Drive dưới đây, chia theo tháng. Cách lấy URL ứng dụng web có trong hướng dẫn (file DinhMuc.gs).</div>
+        <label>URL ứng dụng web (kết thúc bằng /exec)</label><input id="s-dm-url" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(S.settings.drive_webapp_url || '')}">
+        <label>Thư mục gốc trên Drive (dán link hoặc mã thư mục)</label><input id="s-dm-folder" value="${esc(S.settings.drive_root_folder || '')}">
+        <div class="row" style="margin-top:8px"><button class="btn" id="s-dm-ok">Lưu</button>
+          ${S.settings.drive_root_folder ? `<a class="small" href="https://drive.google.com/drive/folders/${encodeURIComponent(S.settings.drive_root_folder)}" target="_blank" rel="noopener">Mở thư mục</a>` : ''}</div></div>
       <div class="card"><h2>Đồng bộ Google Sheet</h2>
         <div class="small">Trong file Google Sheet, bấm menu <b>Đồng bộ app &gt; Nhập mã đồng bộ</b> và dán mã dưới đây. Mã này cho phép đọc và sửa toàn bộ dữ liệu, chỉ đưa cho người quản lý file Sheet.</div>
         <div class="row" style="margin-top:8px"><input type="password" id="s-token" readonly style="width:auto;flex:1" value="">
@@ -901,6 +985,17 @@
       try { await run(sb.from('sales').delete().eq('id', x.id)); toast('Đã bỏ ' + x.name); await refresh(); }
       catch (e) { toast(errMsg(e), true); }
     }));
+    $('#s-dm-ok').onclick = async () => {
+      const url = $('#s-dm-url').value.trim();
+      const raw = $('#s-dm-folder').value.trim();
+      const folder = (raw.match(/\/folders\/([\w-]+)/) || [])[1] || (/^[\w-]{10,}$/.test(raw) ? raw : '');
+      if (url && !/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(url)) return toast('URL ứng dụng web phải có dạng https://script.google.com/macros/s/.../exec', true);
+      if (raw && !folder) return toast('Không đọc được mã thư mục từ link này', true);
+      try {
+        await run(sb.from('settings').upsert([{ key: 'drive_webapp_url', value: url }, { key: 'drive_root_folder', value: folder }]));
+        toast('Đã lưu'); await refresh();
+      } catch (e) { toast(errMsg(e), true); }
+    };
     $('#s-ded-ok').onclick = async () => {
       try { await run(sb.from('settings').update({ value: Number($('#s-ded').value || 0) }).eq('key', 'late_deduction_default')); toast('Đã lưu'); await refresh(); }
       catch (e) { toast(errMsg(e), true); }

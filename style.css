@@ -188,3 +188,7 @@ pre.code { background: #0f172a; color: #e2e8f0; padding: 10px; border-radius: 8p
   .tbl th { background: #eee !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .tbl th, .tbl td { padding: 4px 6px; font-size: 10pt; }
 }
+
+/* file định mức (bản 22/12e) */
+.dm-files { margin: -2px 0 8px; padding: 6px 10px; background: #f6f8fa; border-radius: 6px; }
+.dm-files a { word-break: break-all; }
