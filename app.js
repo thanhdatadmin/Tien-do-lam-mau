@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = window.APP_CONFIG;
-  const APP_VERSION = '23/12a';
+  const APP_VERSION = '23/12b';
   const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
   const STAGES = [['rap', 'Rập'], ['cat', 'Cắt'], ['theu', 'Thêu'], ['in', 'In'], ['may', 'May'], ['hoan_thanh', 'Đăng định mức']];
   const STAGE_NAME = Object.fromEntries(STAGES);
@@ -11,7 +11,7 @@
   const REQ_STATUS = { pending: ['Chờ duyệt', 'warn'], approved: ['Đã duyệt', 'ok'], rejected: ['Không duyệt', 'bad'], cancelled: ['Đã huỷ', ''] };
 
   const S = { me: null, profiles: [], cats: [], settings: {}, samples: [], stages: {}, requests: [], notifs: [], tab: null,
-    filter: { q: '', designer: '', state: 'dang_lam', cat: '' }, reportMonth: null };
+    filter: { q: '', designer: '', sale: '', state: 'dang_lam', cat: '' }, reportMonth: null };
 
   // ---------- tiện ích ----------
   const $ = (s, el = document) => el.querySelector(s);
@@ -331,6 +331,7 @@
       if (f.state === 'chua_phieu') { if (!noPhieu(s)) return false; }
       else if (f.state && f.state !== 'tat_ca' && stateOf(s) !== f.state) return false;
       if (f.designer && s.designer_id !== f.designer) return false;
+      if (f.sale && (f.sale === '__none' ? !!s.sale_name : s.sale_name !== f.sale)) return false;
       if (f.cat && String(s.category_id) !== f.cat) return false;
       if (q && ![s.id, s.product_name, s.customer, s.sale_name, s.status, s.old_category].join(' ').toLowerCase().includes(q)) return false;
       return true;
@@ -343,9 +344,12 @@
   function viewSamples(v) {
     const f = S.filter;
     const designers = S.profiles.filter((p) => p.role === 'designer');
+    const saleNames = [...new Set([...S.sales.map((x) => x.name), ...S.samples.map((x) => x.sale_name).filter(Boolean)])].sort((a, b) => a.localeCompare(b, 'vi'));
+    if (f.sale && f.sale !== '__none' && !saleNames.includes(f.sale)) f.sale = '';
     v.innerHTML = `<div class="card no-print"><div class="row">
        <input type="text" id="f-q" class="grow fq" style="min-width:180px;width:auto" placeholder="Tìm tên sản phẩm, khách, sale, mã..." value="${esc(f.q)}">
       ${!isDesigner() ? `<select id="f-des" class="fsel" style="width:auto"><option value="">Tất cả designer</option>${designers.map((d) => `<option value="${d.id}" ${f.designer === d.id ? 'selected' : ''}>${esc(d.full_name)}</option>`).join('')}</select>` : ''}
+      <select id="f-sale" class="fsel" style="width:auto"><option value="">Tất cả sale</option>${saleNames.map((n) => `<option value="${esc(n)}" ${f.sale === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}${S.samples.some((x) => !x.sale_name) ? `<option value="__none" ${f.sale === '__none' ? 'selected' : ''}>(chưa có sale)</option>` : ''}</select>
       <select id="f-state" class="fsel" style="width:auto">${[['dang_lam', 'Đang làm'], ['xong', 'Đã xong'], ['tam_ngung', 'Tạm ngưng'], ['chua_phieu', 'Chưa có phiếu'], ['tat_ca', 'Tất cả']].map(([k, n]) => `<option value="${k}" ${f.state === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
       <select id="f-cat" class="fsel" style="width:auto"><option value="">Mọi loại mẫu</option>${S.cats.map((c) => `<option value="${c.id}" ${f.cat === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       ${isAdmin() ? '<button class="btn primary" id="btn-new">+ Thêm mẫu</button>' : ''}
@@ -375,6 +379,7 @@
     draw();
     $('#f-q').oninput = (e) => { f.q = e.target.value; draw(); };
     if ($('#f-des')) $('#f-des').onchange = (e) => { f.designer = e.target.value; draw(); };
+    $('#f-sale').onchange = (e) => { f.sale = e.target.value; draw(); };
     $('#f-state').onchange = (e) => { f.state = e.target.value; draw(); };
     $('#f-cat').onchange = (e) => { f.cat = e.target.value; draw(); };
     $('#btn-reload').onclick = refresh;
