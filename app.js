@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const C = window.APP_CONFIG;
-  const APP_VERSION = '22/12i';
+  const APP_VERSION = '23/12a';
   const sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY);
   const STAGES = [['rap', 'Rập'], ['cat', 'Cắt'], ['theu', 'Thêu'], ['in', 'In'], ['may', 'May'], ['hoan_thanh', 'Đăng định mức']];
   const STAGE_NAME = Object.fromEntries(STAGES);
@@ -357,13 +357,14 @@
       $('#list').innerHTML = `<div class="muted small" style="margin-bottom:6px">${rows.length} mẫu</div>
         <div class="mob">${rows.slice(0, 500).map(mRow).join('')}</div>
         <div class="scroll desk"><table class="tbl cards"><thead><tr><th>Mã</th><th>Tên sản phẩm</th><th>Khách / Sale</th><th>Loại</th>
-        ${!isDesigner() ? '<th>Designer</th>' : ''}<th>Dự kiến trả</th><th>Hạn</th><th>Công đoạn</th><th class="num">Điểm</th></tr></thead><tbody>
+        ${!isDesigner() ? '<th>Designer</th>' : ''}<th>Bắt đầu làm</th><th>Dự kiến trả</th><th>Hạn</th><th>Công đoạn</th><th class="num">Điểm</th></tr></thead><tbody>
         ${rows.slice(0, 500).map((s) => `<tr class="click" data-id="${s.id}">
           <td data-l="Mã">#${s.id}</td>
           <td data-l="Tên SP" class="full"><b>${esc(s.product_name)}</b>${s.status ? ` <span class="tag">${esc(s.status)}</span>` : ''}${!s.accepted_at && !s.actual_at && s.designer_id && s.source !== 'import' ? ' <span class="tag info">Chưa nhận</span>' : ''}${phieuTag(s)}</td>
           <td data-l="Khách / Sale">${esc(s.customer)}${s.sale_name ? `<div class="muted small">${esc(s.sale_name)}</div>` : ''}</td>
           <td data-l="Loại">${esc(catOf(s.category_id)?.name || s.old_category || '')}</td>
           ${!isDesigner() ? `<td data-l="Designer">${esc(userName(s.designer_id))}</td>` : ''}
+          <td data-l="Bắt đầu làm">${fmtD(s.start_date) || '<span class="muted">—</span>'}</td>
           <td data-l="Dự kiến trả">${fmtD(s.expected_date)}</td>
           <td data-l="Hạn">${dueTag(s)}</td>
           <td data-l="Công đoạn" class="full">${chips(s)}</td>
